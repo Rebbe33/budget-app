@@ -56,6 +56,8 @@ export default function ImportPage() {
   const [step, setStep] = useState<'pick' | 'preview' | 'done'>('pick');
   const [rows, setRows] = useState<Row[]>([]);
   const [matches, setMatches] = useState<Match[]>([]);
+  const [pool, setPool] = useState<Tx[]>([]); // mes saisies pas encore rapprochées (pour relier à la main)
+  const [links, setLinks] = useState<Record<string, string>>({}); // hash de la ligne bancaire -> id de ma saisie
   const [skipped, setSkipped] = useState(0);
   const [pending, setPending] = useState(0);
   const [hint, setHint] = useState<{ balance: number; date: string } | null>(null);
@@ -112,11 +114,13 @@ export default function ImportPage() {
             .from('budget_transactions')
             .select('*')
             .is('import_hash', null)
-            .gte('date', addDays(min, -10))
-            .lte('date', addDays(max, 10))
+            .gte('date', addDays(min, -20))
+            .lte('date', addDays(max, 20))
             .range(from, to),
         )
-      ).map((t) => ({ ...t, amount: Number(t.amount) }));
+      )
+        .map((t) => ({ ...t, amount: Number(t.amount) }))
+        .filter((t) => t.source !== 'adjustment');
 
       const used = new Set<string>();
       const ms: Match[] = [];
@@ -131,6 +135,8 @@ export default function ImportPage() {
       news.sort((a, b) => (a.catId ? 1 : 0) - (b.catId ? 1 : 0) || b.date.localeCompare(a.date));
       setRows(news);
       setMatches(ms);
+      setPool(cands.filter((c) => !used.has(c.id)));
+      setLinks({});
       setSkipped(all.length - fresh.length);
       setStep('preview');
     } catch (e) {
@@ -143,7 +149,14 @@ export default function ImportPage() {
     setBusy(true);
     setError(null);
     try {
-      const toInsert = rows.map((r) => ({
+      const poolById = new Map(pool.map((t) => [t.id, t]));
+      const linked: Match[] = rows.flatMap((r) => {
+        const tx = links[r.hash] ? poolById.get(links[r.hash]) : undefined;
+        return tx ? [{ tx, row: r }] : [];
+      });
+      const allMatches = [...matches, ...linked];
+      const newRows = rows.filter((r) => !links[r.hash]);
+      const toInsert = newRows.map((r) => ({
         user_id: userId,
         date: r.date,
         label: r.label,
@@ -160,7 +173,7 @@ export default function ImportPage() {
         if (err) throw new Error(err.message);
       }
       await Promise.all(
-        matches.map((m) =>
+        allMatches.map((m) =>
           supabase
             .from('budget_transactions')
             .update({
@@ -174,7 +187,7 @@ export default function ImportPage() {
         ),
       );
       // l'appli retient les catégories que j'ai choisies moi-même
-      const changed = rows.filter((r) => r.catId && r.catId !== r.suggested);
+      const changed = newRows.filter((r) => r.catId && r.catId !== r.suggested);
       const seenKw = new Set<string>();
       for (const r of changed) {
         const kw = keywordOf(r.label);
@@ -182,13 +195,44 @@ export default function ImportPage() {
         seenKw.add(kw);
         await learn(r.label, r.catId as string);
       }
-      setResult({ added: rows.length, matched: matches.length, unclassified: rows.filter((r) => !r.catId).length });
+      setResult({ added: newRows.length, matched: allMatches.length, unclassified: newRows.filter((r) => !r.catId).length });
       setStep('done');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
     setBusy(false);
   }
+
+  const usedByLinks = new Set(Object.values(links));
+  const nLinked = rows.filter((r) => links[r.hash]).length;
+  const nNew = rows.length - nLinked;
+
+  /** Mes saisies proposées pour une ligne : même signe, montant identique d'abord, puis dates proches. */
+  function candidatesFor(r: Row): Tx[] {
+    return pool
+      .filter((t) => t.amount > 0 === r.amount > 0 && (!usedByLinks.has(t.id) || links[r.hash] === t.id))
+      .sort((a, b) => {
+        const sa = Math.abs(a.amount - r.amount) < 0.005 ? 0 : 1;
+        const sb = Math.abs(b.amount - r.amount) < 0.005 ? 0 : 1;
+        return sa - sb || Math.abs(daysBetween(a.date, r.date)) - Math.abs(daysBetween(b.date, r.date));
+      });
+  }
+
+  const setLink = (hash: string, txId: string) => {
+    const next = { ...links };
+    if (txId) next[hash] = txId;
+    else delete next[hash];
+    setLinks(next);
+  };
+
+  /** Annule un rapprochement automatique douteux : la ligne redevient « nouvelle » et ma saisie redevient disponible. */
+  function unlinkAuto(m: Match) {
+    setMatches(matches.filter((x) => x.tx.id !== m.tx.id));
+    setPool([...pool, m.tx]);
+    setRows([...rows, { ...m.row, catId: m.row.suggested }]);
+  }
+
+  const shortDate = (d: string) => d.split('-').reverse().slice(0, 2).join('/');
 
   const setCat = (hash: string, catId: string | null) => setRows(rows.map((r) => (r.hash === hash ? { ...r, catId } : r)));
 
@@ -224,15 +268,21 @@ export default function ImportPage() {
       {step === 'preview' && (
         <>
           <div className="card">
-            <b>{rows.length}</b> nouvelle{rows.length > 1 ? 's' : ''} opération{rows.length > 1 ? 's' : ''}
-            {matches.length > 0 && <> · <b>{matches.length}</b> rapprochée{matches.length > 1 ? 's' : ''} de tes saisies</>}
+            <b>{nNew}</b> nouvelle{nNew > 1 ? 's' : ''} opération{nNew > 1 ? 's' : ''}
+            {matches.length > 0 && <> · <b>{matches.length}</b> rapprochée{matches.length > 1 ? 's' : ''} automatiquement</>}
+            {nLinked > 0 && <> · <b>{nLinked}</b> reliée{nLinked > 1 ? 's' : ''} par toi</>}
             {skipped > 0 && <> · {skipped} déjà importée{skipped > 1 ? 's' : ''}</>}
             {pending > 0 && (
               <p className="small muted" style={{ marginBottom: 0 }}>
                 {pending} opération{pending > 1 ? 's' : ''} « en cours d&apos;enregistrement » ignorée{pending > 1 ? 's' : ''} : elle{pending > 1 ? 's' : ''} arrivera{pending > 1 ? 'ont' : ''} au prochain import, une fois enregistrée{pending > 1 ? 's' : ''} par la banque.
               </p>
             )}
-            {rows.some((r) => !r.catId) && (
+            {rows.length > 0 && pool.length > 0 && (
+              <p className="small muted" style={{ marginBottom: 0 }}>
+                Une ligne correspond à une de tes saisies que je n&apos;ai pas reconnue ? Choisis-la dans « Relier à ma saisie » : elle sera fusionnée au lieu d&apos;être ajoutée en double.
+              </p>
+            )}
+            {rows.some((r) => !r.catId && !links[r.hash]) && (
               <p className="small muted" style={{ marginBottom: 0 }}>
                 Les lignes sans catégorie sont en haut : choisis-en une (elle sera mémorisée pour la prochaine fois) ou laisse vide, tu pourras classer plus tard.
               </p>
@@ -243,24 +293,50 @@ export default function ImportPage() {
             <div className="card tight">
               <table className="import">
                 <tbody>
-                  {rows.map((r) => (
-                    <tr key={r.hash}>
-                      <td style={{ width: '55%' }}>
-                        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.label}</div>
-                        <div className="small muted">{r.date.split('-').reverse().join('/')} · {eurSigned(r.amount)}</div>
-                      </td>
-                      <td>
-                        <select value={r.catId ?? ''} onChange={(e) => setCat(r.hash, e.target.value || null)}>
-                          <option value="">🏷️ À classer</option>
-                          {categories
-                            .filter((c) => kindAllowed(c.kind, r.amount > 0) || c.id === r.catId)
-                            .map((c) => (
-                              <option key={c.id} value={c.id}>{c.emoji} {c.name}</option>
-                            ))}
-                        </select>
-                      </td>
-                    </tr>
-                  ))}
+                  {rows.map((r) => {
+                    const linkedTx = links[r.hash] ? pool.find((t) => t.id === links[r.hash]) : undefined;
+                    const cands = candidatesFor(r);
+                    return (
+                      <tr key={r.hash} style={linkedTx ? { background: 'var(--ok-soft)' } : undefined}>
+                        <td style={{ width: '48%' }}>
+                          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.label}</div>
+                          <div className="small muted">{r.date.split('-').reverse().join('/')} · {eurSigned(r.amount)}</div>
+                        </td>
+                        <td>
+                          {linkedTx ? (
+                            <div className="small">
+                              🔗 reliée à <b>{linkedTx.label}</b>
+                              <br />
+                              <span className="muted">garde ta catégorie ({catById(linkedTx.category_id)?.name ?? 'à classer'})</span>
+                            </div>
+                          ) : (
+                            <select value={r.catId ?? ''} onChange={(e) => setCat(r.hash, e.target.value || null)}>
+                              <option value="">🏷️ À classer</option>
+                              {categories
+                                .filter((c) => kindAllowed(c.kind, r.amount > 0) || c.id === r.catId)
+                                .map((c) => (
+                                  <option key={c.id} value={c.id}>{c.emoji} {c.name}</option>
+                                ))}
+                            </select>
+                          )}
+                          {cands.length > 0 && (
+                            <select
+                              value={links[r.hash] ?? ''}
+                              onChange={(e) => setLink(r.hash, e.target.value)}
+                              style={{ marginTop: 6 }}
+                            >
+                              <option value="">🔗 Relier à ma saisie…</option>
+                              {cands.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {Math.abs(t.amount - r.amount) < 0.005 ? '✓ ' : ''}{t.label} · {shortDate(t.date)} · {eurSigned(t.amount)}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -268,10 +344,13 @@ export default function ImportPage() {
 
           {matches.length > 0 && (
             <details className="card">
-              <summary>Voir les {matches.length} opérations rapprochées</summary>
+              <summary>Voir les {matches.length} opérations rapprochées automatiquement</summary>
               {matches.map((m) => (
-                <div key={m.tx.id} className="small" style={{ padding: '6px 0' }}>
-                  ✔ {m.tx.label} ({catById(m.tx.category_id)?.name ?? 'à classer'}) ↔ {m.row.label} · {eurSigned(m.row.amount)}
+                <div key={m.tx.id} className="small row between" style={{ padding: '6px 0' }}>
+                  <span>
+                    ✔ {m.tx.label} ({catById(m.tx.category_id)?.name ?? 'à classer'}) ↔ {m.row.label} · {eurSigned(m.row.amount)}
+                  </span>
+                  <button className="btn danger small" onClick={() => unlinkAuto(m)}>Délier</button>
                 </div>
               ))}
             </details>
