@@ -9,7 +9,7 @@ import { keywordOf, kindAllowed, norm, suggestCategory } from '@/lib/categorize'
 import { addDays, daysBetween } from '@/lib/dates';
 import { isPdf, parseBankFile, parsePdfLines, type ParsedRow } from '@/lib/parse';
 import { extractPdfLines } from '@/lib/pdf';
-import { eurSigned } from '@/lib/format';
+import { eur, eurSigned } from '@/lib/format';
 import type { Tx } from '@/lib/types';
 
 interface Row {
@@ -58,6 +58,7 @@ export default function ImportPage() {
   const [matches, setMatches] = useState<Match[]>([]);
   const [skipped, setSkipped] = useState(0);
   const [pending, setPending] = useState(0);
+  const [hint, setHint] = useState<{ balance: number; date: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState({ added: 0, matched: 0, unclassified: 0 });
@@ -73,7 +74,11 @@ export default function ImportPage() {
         const r = parsePdfLines(await extractPdfLines(buf));
         parsed = r.rows;
         pend = r.pending;
-      } else parsed = parseBankFile(buf);
+        setHint(r.bookedBalance !== null && r.asOf ? { balance: r.bookedBalance, date: r.asOf } : null);
+      } else {
+        parsed = parseBankFile(buf);
+        setHint(null);
+      }
       setPending(pend);
       if (!parsed.length) {
         throw new Error(
@@ -292,8 +297,19 @@ export default function ImportPage() {
           {result.unclassified > 0 && (
             <Link href="/operations?filter=unclassified" className="alert">🏷️ {result.unclassified} à classer</Link>
           )}
+          {hint && (
+            <p className="small muted">
+              Ce PDF indique un solde « Opérations enregistrées » de <b>{eur(hint.balance)}</b> au {hint.date.split('-').reverse().join('/')} : c&apos;est ce montant qu&apos;il faut utiliser pour le bilan.
+            </p>
+          )}
           <div className="row">
-            <Link href="/bilan" className="btn ghost grow" style={{ textAlign: 'center' }}>Faire un bilan</Link>
+            <Link
+              href={hint ? `/bilan?balance=${hint.balance.toFixed(2)}&date=${hint.date}` : '/bilan'}
+              className="btn ghost grow"
+              style={{ textAlign: 'center' }}
+            >
+              Faire le bilan
+            </Link>
             <Link href="/" className="btn grow" style={{ textAlign: 'center' }}>Accueil</Link>
           </div>
         </div>

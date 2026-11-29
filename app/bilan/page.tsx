@@ -9,6 +9,8 @@ import { todayISO } from '@/lib/dates';
 import { eur, eurSigned, round2 } from '@/lib/format';
 import type { Checkup, Tx } from '@/lib/types';
 
+const fmtDate = (s: string) => s.split('-').reverse().join('/');
+
 export default function BilanPage() {
   const { userId, categories, catById } = useBudget();
   const [checkups, setCheckups] = useState<Checkup[]>([]);
@@ -22,8 +24,21 @@ export default function BilanPage() {
 
   const last = checkups[0];
 
+  // solde et date préremplis depuis l'import PDF (?balance=462.68&date=2026-11-29)
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    const b = p.get('balance');
+    const d = p.get('date');
+    if (b) setBalance(b.replace('.', ','));
+    if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) setDate(d);
+  }, []);
+
   const loadCheckups = useCallback(async () => {
-    const { data } = await supabase.from('budget_checkups').select('*').order('date', { ascending: false }).order('created_at', { ascending: false });
+    const { data } = await supabase
+      .from('budget_checkups')
+      .select('*')
+      .order('date', { ascending: false })
+      .order('created_at', { ascending: false });
     setCheckups(
       ((data ?? []) as Checkup[]).map((c) => ({
         ...c,
@@ -64,13 +79,15 @@ export default function BilanPage() {
   const bank = parseNum(balance);
   const calc = useMemo(() => {
     if (!last) return null;
-    const movement = win.reduce((s, t) => s + t.amount, 0);
-    const unchecked = win.filter((t) => !t.checked);
-    const uncheckedSum = unchecked.reduce((s, t) => s + t.amount, 0);
+    // Seules les opérations déjà ENREGISTRÉES par la banque (pointées) comptent :
+    // le solde « enregistré » de la banque ne contient pas les opérations en cours.
+    const counted = win.filter((t) => t.checked);
+    const notYet = win.filter((t) => !t.checked);
+    const movement = counted.reduce((s, t) => s + t.amount, 0);
+    const notYetSum = notYet.reduce((s, t) => s + t.amount, 0);
     const computed = last.bank_balance + movement;
     const gap = bank === null ? null : round2(bank - computed);
-    const gapAfter = gap === null ? null : round2(gap + uncheckedSum); // écart une fois mises de côté les opérations pas encore passées
-    return { movement, unchecked, uncheckedSum, computed, gap, gapAfter };
+    return { counted, notYet, movement, notYetSum, computed, gap };
   }, [last, win, bank]);
 
   async function toggleChecked(t: Tx) {
@@ -80,7 +97,7 @@ export default function BilanPage() {
 
   async function validate() {
     if (bank === null) {
-      setMsg('Entre le solde affiché par ta banque.');
+      setMsg('Entre le solde enregistré par ta banque.');
       return;
     }
     setBusy(true);
@@ -97,14 +114,14 @@ export default function BilanPage() {
       setMsg(error.message);
       return;
     }
-    if (addGap && calc?.gapAfter && Math.abs(calc.gapAfter) >= 0.01) {
+    if (addGap && calc?.gap && Math.abs(calc.gap) >= 0.01) {
       const divers = categories.find((c) => c.name === 'Divers') ?? categories.find((c) => c.kind === 'variable');
       await supabase.from('budget_transactions').insert({
         user_id: userId,
         date,
         label: 'Écart du bilan (non saisi)',
-        amount: calc.gapAfter,
-        category_id: calc.gapAfter < 0 ? divers?.id ?? null : null,
+        amount: calc.gap,
+        category_id: calc.gap < 0 ? divers?.id ?? null : null,
         source: 'manual',
         checked: true,
       });
@@ -121,9 +138,34 @@ export default function BilanPage() {
     await loadCheckups();
   }
 
-  const fmtDate = (s: string) => s.split('-').reverse().join('/');
+  async function resetAll() {
+    if (!confirm('Supprimer tous les bilans et repartir d’un nouveau point de départ ? (tes opérations ne sont pas touchées)')) return;
+    await supabase.from('budget_checkups').delete().in('id', checkups.map((c) => c.id));
+    await loadCheckups();
+  }
+
+  const BalanceHelp = () => (
+    <p className="small muted" style={{ marginTop: -4 }}>
+      Sur le PDF du CIC, prends le montant à droite de <b>« Opérations enregistrées »</b> (pas le « Solde disponible », qui
+      retire aussi les opérations en cours). Pense à <b>importer le PDF avant</b> de faire le bilan.
+    </p>
+  );
 
   if (!loaded) return <div className="center">Chargement…</div>;
+
+  const row = (t: Tx) => {
+    const c = catById(t.category_id);
+    return (
+      <label key={t.id} className="tx" style={{ cursor: 'pointer' }}>
+        <input type="checkbox" checked={t.checked} onChange={() => toggleChecked(t)} />
+        <span className="grow">
+          <div className="lb">{c?.emoji ?? '🏷️'} {t.label}</div>
+          <div className="ct">{fmtDate(t.date)}</div>
+        </span>
+        <span className={`am ${t.amount > 0 ? 'pos' : ''}`}>{eurSigned(t.amount)}</span>
+      </label>
+    );
+  };
 
   return (
     <>
@@ -133,15 +175,16 @@ export default function BilanPage() {
         <div className="card">
           <b>Premier bilan : on fixe le point de départ</b>
           <p className="small muted">
-            Ouvre ton appli CIC, regarde le solde de ton compte et note-le ici. À partir de là, à chaque bilan je compare ce que mon
-            calcul prévoit avec ce que la banque affiche vraiment.
+            Importe d&apos;abord ton PDF, puis note ici le solde <b>enregistré</b> de ton compte. À partir de là, à chaque bilan je compare
+            ce que mon calcul prévoit avec ce que la banque affiche vraiment.
           </p>
           <label className="field">Date du solde
             <input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} />
           </label>
-          <label className="field">Solde affiché par la banque (€)
-            <input inputMode="decimal" placeholder="ex : 1 234,56" value={balance} onChange={(e) => setBalance(e.target.value)} />
+          <label className="field">Solde enregistré par la banque (€)
+            <input inputMode="decimal" placeholder="ex : 462,68" value={balance} onChange={(e) => setBalance(e.target.value)} />
           </label>
+          <BalanceHelp />
           {msg && <p className="error-text">{msg}</p>}
           <button className="btn block" onClick={validate} disabled={busy}>Enregistrer le point de départ</button>
         </div>
@@ -161,14 +204,15 @@ export default function BilanPage() {
             <label className="field">Date du solde
               <input type="date" value={date} min={last.date} max={todayISO()} onChange={(e) => setDate(e.target.value)} />
             </label>
-            <label className="field">Solde affiché par la banque (€)
-              <input inputMode="decimal" placeholder="ex : 1 234,56" value={balance} onChange={(e) => setBalance(e.target.value)} />
+            <label className="field">Solde enregistré par la banque (€)
+              <input inputMode="decimal" placeholder="ex : 462,68" value={balance} onChange={(e) => setBalance(e.target.value)} />
             </label>
+            <BalanceHelp />
 
             {calc && (
               <div className="small" style={{ marginBottom: 10 }}>
                 <div className="row between"><span className="muted">Solde du dernier bilan</span><span>{eur(last.bank_balance)}</span></div>
-                <div className="row between"><span className="muted">Mouvements saisis depuis ({win.length})</span><span>{eurSigned(calc.movement)}</span></div>
+                <div className="row between"><span className="muted">Opérations enregistrées depuis ({calc.counted.length})</span><span>{eurSigned(calc.movement)}</span></div>
                 <div className="row between"><b>Solde calculé</b><b>{eur(calc.computed)}</b></div>
               </div>
             )}
@@ -177,23 +221,19 @@ export default function BilanPage() {
               <>
                 {Math.abs(calc.gap) < 1 ? (
                   <div className="alert good">✅ Tout colle avec ta banque (écart {eurSigned(calc.gap)}).</div>
-                ) : Math.abs(calc.gapAfter ?? 0) < 1 ? (
-                  <div className="alert good">
-                    ✅ L&apos;écart de {eurSigned(calc.gap)} s&apos;explique par {calc.unchecked.length} opération{calc.unchecked.length > 1 ? 's' : ''} saisie{calc.unchecked.length > 1 ? 's' : ''} qui n&apos;{calc.unchecked.length > 1 ? 'ont' : 'a'} pas encore été débitée{calc.unchecked.length > 1 ? 's' : ''} ({eurSigned(calc.uncheckedSum)}).
-                  </div>
                 ) : (
                   <div className="alert bad">
-                    ⚠️ Écart de <b>{eurSigned(calc.gap)}</b>
-                    {calc.unchecked.length > 0 && <> (<b>{eurSigned(calc.gapAfter ?? 0)}</b> une fois mises de côté les opérations pas encore débitées)</>}.
-                    {(calc.gapAfter ?? 0) < 0
-                      ? " Tu as dépensé plus que ce que j'ai noté : il manque sûrement des dépenses."
-                      : " Il y a plus d'argent que prévu : un revenu non saisi, ou une dépense en double ?"}
+                    ⚠️ Écart de <b>{eurSigned(calc.gap)}</b>.{' '}
+                    {calc.gap < 0
+                      ? "Ta banque affiche moins que mon calcul : il manque sûrement une dépense."
+                      : "Ta banque affiche plus que mon calcul : un revenu non saisi, ou une dépense comptée en double ?"}{' '}
+                    Vérifie que tu as bien importé le dernier PDF et regarde les listes ci-dessous.
                   </div>
                 )}
-                {Math.abs(calc.gapAfter ?? 0) >= 1 && (
+                {Math.abs(calc.gap) >= 1 && (
                   <label className="row small" style={{ margin: '4px 0 12px' }}>
                     <input type="checkbox" checked={addGap} onChange={(e) => setAddGap(e.target.checked)} />
-                    Ajouter cet écart ({eurSigned(calc.gapAfter ?? 0)}) dans mes opérations pour que mes chiffres restent justes
+                    Ajouter cet écart ({eurSigned(calc.gap)}) dans mes opérations (à n&apos;utiliser que si tu es sûre que c&apos;est une vraie opération oubliée)
                   </label>
                 )}
               </>
@@ -203,27 +243,23 @@ export default function BilanPage() {
             <button className="btn block" onClick={validate} disabled={busy || bank === null}>Valider ce bilan</button>
           </div>
 
-          {calc && win.length > 0 && (
+          {calc && calc.counted.length > 0 && (
             <>
-              <h2>Opérations depuis le dernier bilan</h2>
+              <h2>Comptées dans le calcul</h2>
               <p className="small muted" style={{ marginTop: -4 }}>
-                Coche celles que tu vois bien passées sur ton compte. Celles qui restent décochées ne sont pas encore débitées (ou ont été oubliées).
+                Opérations enregistrées par la banque (importées ou pointées). Décoche une ligne si elle n&apos;est pas réellement passée.
               </p>
-              <div className="card tight">
-                {win.map((t) => {
-                  const c = catById(t.category_id);
-                  return (
-                    <label key={t.id} className="tx" style={{ cursor: 'pointer' }}>
-                      <input type="checkbox" checked={t.checked} onChange={() => toggleChecked(t)} />
-                      <span className="grow">
-                        <div className="lb">{c?.emoji ?? '🏷️'} {t.label}</div>
-                        <div className="ct">{fmtDate(t.date)}</div>
-                      </span>
-                      <span className={`am ${t.amount > 0 ? 'pos' : ''}`}>{eurSigned(t.amount)}</span>
-                    </label>
-                  );
-                })}
-              </div>
+              <div className="card tight">{calc.counted.map(row)}</div>
+            </>
+          )}
+          {calc && calc.notYet.length > 0 && (
+            <>
+              <h2>Pas encore enregistrées par la banque</h2>
+              <p className="small muted" style={{ marginTop: -4 }}>
+                Saisies par toi ({eurSigned(calc.notYetSum)} au total) mais pas encore vues sur le relevé : elles ne comptent pas ici et seront rapprochées au prochain import.
+                Coche-en une si tu la vois bien passée.
+              </p>
+              <div className="card tight">{calc.notYet.map(row)}</div>
             </>
           )}
 
@@ -243,7 +279,10 @@ export default function BilanPage() {
                   </div>
                 ))}
               </div>
-              <button className="btn danger small" onClick={removeLast}>Supprimer le dernier bilan</button>
+              <div className="row">
+                <button className="btn danger small" onClick={removeLast}>Supprimer le dernier bilan</button>
+                <button className="btn danger small" onClick={resetAll}>Repartir de zéro</button>
+              </div>
             </>
           )}
         </>

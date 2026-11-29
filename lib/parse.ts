@@ -200,13 +200,30 @@ const PDF_ROW =
  * celles « en cours d'enregistrement » sont ignorées (leur libellé change ensuite, elles feraient des doublons)
  * et reviendront dans le prochain export.
  */
-export function parsePdfLines(lines: string[]): { rows: ParsedRow[]; pending: number } {
+export interface PdfResult {
+  rows: ParsedRow[];
+  pending: number;
+  /** Solde « Opérations enregistrées » lu dans le PDF (hors opérations en cours) et sa date. */
+  bookedBalance: number | null;
+  asOf: string | null;
+}
+
+export function parsePdfLines(lines: string[]): PdfResult {
   const rows: ParsedRow[] = [];
   let pending = 0;
+  let bookedBalance: number | null = null;
+  let asOf: string | null = null;
   let section: 'all' | 'pending' | 'booked' = 'all';
   for (const raw of lines) {
     const line = raw.replace(/\s+/g, ' ').trim();
     const n = norm(line);
+    const mAsOf = n.match(/^solde disponible au (\d{2}\/\d{2}\/\d{4})/);
+    if (mAsOf) asOf = parseDate(mAsOf[1]);
+    const mBooked = n.match(/^operations enregistrees\s*([+-])\s*((?:\d{1,3}(?:\s\d{3})+|\d+),\d{2})\s*eur/);
+    if (mBooked) {
+      const v = parseNum(mBooked[2]);
+      if (v !== null) bookedBalance = mBooked[1] === '-' ? -v : v;
+    }
     if (n.startsWith('operations en cours')) {
       section = 'pending';
       continue;
@@ -227,7 +244,7 @@ export function parsePdfLines(lines: string[]): { rows: ParsedRow[]; pending: nu
     const label = m[2].replace(/\s+/g, ' ').trim();
     rows.push({ date, label: label || 'Opération', amount: m[3] === '-' ? -amount : amount });
   }
-  return { rows, pending };
+  return { rows, pending, bookedBalance, asOf };
 }
 
 export function isPdf(buf: ArrayBuffer): boolean {

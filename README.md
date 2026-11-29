@@ -27,5 +27,5 @@ Relance `supabase/schema.sql` en entier dans le SQL Editor : il est sans risque 
 
 - **Accueil** : saisis une dépense (`12,50 leclerc`) ou un revenu (`+80 petit boulot`). Le « reste à vivre » et les jauges se mettent à jour.
 - **Opérations** : liste du mois, touche une ligne pour la corriger. « Importer un relevé » pour déposer le CSV du CIC.
-- **Bilan** : entre le solde de ta banque, l'appli le compare à son calcul et t'explique l'écart.
+- **Bilan** : importe le PDF, puis entre le solde « Opérations enregistrées » de la banque (pas le solde disponible) ; l’appli le compare à son calcul.
 - **Réglages** : revenu de base, jour de début du mois, charges récurrentes, catégories et budgets.
