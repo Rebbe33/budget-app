@@ -112,7 +112,6 @@ export default function ImportPage() {
             .from('budget_transactions')
             .select('*')
             .is('import_hash', null)
-            .eq('checked', false)
             .gte('date', addDays(min, -10))
             .lte('date', addDays(max, 10))
             .range(from, to),

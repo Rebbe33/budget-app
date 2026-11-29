@@ -79,21 +79,16 @@ export default function BilanPage() {
   const bank = parseNum(balance);
   const calc = useMemo(() => {
     if (!last) return null;
-    // Seules les opérations déjà ENREGISTRÉES par la banque (pointées) comptent :
+    // Seules les opérations déjà ENREGISTRÉES par la banque (présentes dans un PDF importé) comptent :
     // le solde « enregistré » de la banque ne contient pas les opérations en cours.
-    const counted = win.filter((t) => t.checked);
-    const notYet = win.filter((t) => !t.checked);
+    const counted = win.filter((t) => t.import_hash !== null);
+    const notYet = win.filter((t) => t.import_hash === null && t.source !== 'adjustment');
     const movement = counted.reduce((s, t) => s + t.amount, 0);
     const notYetSum = notYet.reduce((s, t) => s + t.amount, 0);
     const computed = last.bank_balance + movement;
     const gap = bank === null ? null : round2(bank - computed);
     return { counted, notYet, movement, notYetSum, computed, gap };
   }, [last, win, bank]);
-
-  async function toggleChecked(t: Tx) {
-    await supabase.from('budget_transactions').update({ checked: !t.checked }).eq('id', t.id);
-    setWin(win.map((w) => (w.id === t.id ? { ...w, checked: !w.checked } : w)));
-  }
 
   async function validate() {
     if (bank === null) {
@@ -122,7 +117,7 @@ export default function BilanPage() {
         label: 'Écart du bilan (non saisi)',
         amount: calc.gap,
         category_id: calc.gap < 0 ? divers?.id ?? null : null,
-        source: 'manual',
+        source: 'adjustment',
         checked: true,
       });
     }
@@ -156,14 +151,13 @@ export default function BilanPage() {
   const row = (t: Tx) => {
     const c = catById(t.category_id);
     return (
-      <label key={t.id} className="tx" style={{ cursor: 'pointer' }}>
-        <input type="checkbox" checked={t.checked} onChange={() => toggleChecked(t)} />
+      <div key={t.id} className="tx" style={{ cursor: 'default' }}>
         <span className="grow">
           <div className="lb">{c?.emoji ?? '🏷️'} {t.label}</div>
           <div className="ct">{fmtDate(t.date)}</div>
         </span>
         <span className={`am ${t.amount > 0 ? 'pos' : ''}`}>{eurSigned(t.amount)}</span>
-      </label>
+      </div>
     );
   };
 
@@ -247,7 +241,7 @@ export default function BilanPage() {
             <>
               <h2>Comptées dans le calcul</h2>
               <p className="small muted" style={{ marginTop: -4 }}>
-                Opérations enregistrées par la banque (importées ou pointées). Décoche une ligne si elle n&apos;est pas réellement passée.
+                Opérations enregistrées par la banque, c&apos;est-à-dire présentes dans un PDF que tu as importé.
               </p>
               <div className="card tight">{calc.counted.map(row)}</div>
             </>
@@ -256,8 +250,7 @@ export default function BilanPage() {
             <>
               <h2>Pas encore enregistrées par la banque</h2>
               <p className="small muted" style={{ marginTop: -4 }}>
-                Saisies par toi ({eurSigned(calc.notYetSum)} au total) mais pas encore vues sur le relevé : elles ne comptent pas ici et seront rapprochées au prochain import.
-                Coche-en une si tu la vois bien passée.
+                Saisies par toi ({eurSigned(calc.notYetSum)} au total) mais pas encore dans un PDF importé : elles ne comptent pas ici et seront rapprochées automatiquement à l&apos;import suivant.
               </p>
               <div className="card tight">{calc.notYet.map(row)}</div>
             </>

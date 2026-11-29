@@ -41,8 +41,9 @@ export default function HomePage() {
     }
     // opérations depuis 7 jours avant le bilan : les saisies pas encore enregistrées par la banque ont déjà quitté le solde disponible
     const list = await fetchTxBetween(addDays(last.date, -7), todayISO());
-    const booked = Number(last.bank_balance) + list.filter((t) => t.checked && t.date > last.date).reduce((s, t) => s + t.amount, 0);
-    const pending = list.filter((t) => !t.checked && t.source === 'manual');
+    // « enregistrée par la banque » = présente dans un PDF importé (import_hash), quelle que soit la case « pointée »
+    const booked = Number(last.bank_balance) + list.filter((t) => t.import_hash !== null && t.date > last.date).reduce((s, t) => s + t.amount, 0);
+    const pending = list.filter((t) => t.import_hash === null && t.source === 'manual');
     const pendingSum = pending.reduce((s, t) => s + t.amount, 0);
     setBalance({ available: booked + pendingSum, booked, pendingCount: pending.length, pendingSum, since: last.date });
   }, []);
