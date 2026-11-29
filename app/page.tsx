@@ -13,7 +13,10 @@ import QuickAdd from '@/components/QuickAdd';
 import { MonthNav } from '@/components/ui';
 
 interface Balance {
-  estimated: number;
+  available: number; // solde disponible estimé = enregistré + mes saisies pas encore enregistrées
+  booked: number; // solde enregistré par la banque (dernier bilan + opérations pointées depuis)
+  pendingCount: number;
+  pendingSum: number;
   since: string;
 }
 
@@ -36,8 +39,12 @@ export default function HomePage() {
       setBalance(null);
       return;
     }
-    const since = await fetchTxBetween(addDays(last.date, 1), todayISO());
-    setBalance({ estimated: Number(last.bank_balance) + since.reduce((s, t) => s + t.amount, 0), since: last.date });
+    // opérations depuis 7 jours avant le bilan : les saisies pas encore enregistrées par la banque ont déjà quitté le solde disponible
+    const list = await fetchTxBetween(addDays(last.date, -7), todayISO());
+    const booked = Number(last.bank_balance) + list.filter((t) => t.checked && t.date > last.date).reduce((s, t) => s + t.amount, 0);
+    const pending = list.filter((t) => !t.checked && t.source === 'manual');
+    const pendingSum = pending.reduce((s, t) => s + t.amount, 0);
+    setBalance({ available: booked + pendingSum, booked, pendingCount: pending.length, pendingSum, since: last.date });
   }, []);
 
   const refresh = useCallback(async () => {
@@ -101,11 +108,15 @@ export default function HomePage() {
               ) : (
                 <>
                   <span>
-                    <span className="small muted">Solde estimé du compte</span>
+                    <span className="small muted">Solde disponible estimé</span>
                     <br />
-                    <b style={{ fontSize: '1.2rem' }}>{eur(balance.estimated)}</b>
+                    <b style={{ fontSize: '1.2rem' }}>{eur(balance.available)}</b>
                   </span>
-                  <span className="small muted right">d&apos;après ton bilan<br />du {balance.since.split('-').reverse().join('/')}</span>
+                  <span className="small muted right">
+                    enregistré par la banque : {eur(balance.booked)}
+                    <br />
+                    {balance.pendingCount > 0 ? `− ${balance.pendingCount} saisies en cours (${eur(-balance.pendingSum)})` : `d'après ton bilan du ${balance.since.split('-').reverse().join('/')}`}
+                  </span>
                 </>
               )}
             </Link>
