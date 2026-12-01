@@ -5,7 +5,9 @@ export interface Category {
   name: string;
   emoji: string;
   kind: Kind;
-  monthly_budget: number | null;
+  monthly_budget: number | null; // objectif mensuel en € (épargne)
+  share_pct: number | null; // part du restant, en % (enveloppes variables)
+  locked: boolean; // enveloppe protégée : jamais réduite quand une autre dépasse
   sort: number;
 }
 

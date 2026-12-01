@@ -22,6 +22,10 @@ alter table budget_categories drop constraint if exists budget_categories_kind_c
 alter table budget_categories add constraint budget_categories_kind_check
   check (kind in ('variable','fixe','revenu','epargne'));
 
+-- Enveloppes en pourcentage : part du « restant » (revenus - charges fixes - épargne) + protection
+alter table budget_categories add column if not exists share_pct numeric(5,2);
+alter table budget_categories add column if not exists locked boolean not null default false;
+
 -- Règles apprises : un mot-clé du libellé -> une catégorie
 create table if not exists budget_rules (
   id uuid primary key default gen_random_uuid(),

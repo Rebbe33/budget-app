@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useBudget } from '@/lib/data';
 import { addDays, getPeriod, todayISO } from '@/lib/dates';
-import { fetchTxBetween, proposeBudgets } from '@/lib/actions';
+import { fetchTxBetween, proposeShares } from '@/lib/actions';
 import { computeMonth, envelopeTone } from '@/lib/stats';
 import { eur } from '@/lib/format';
 import type { Tx } from '@/lib/types';
@@ -59,14 +59,13 @@ export default function HomePage() {
   }, [refresh]);
 
   const s = useMemo(() => computeMonth(txs, categories, settings, period, today), [txs, categories, settings, period, today]);
-  const noBudgets = s.totalBudgets === 0;
+  const noBudgets = s.sumPct === 0;
   const isCurrent = offset === 0;
-  const planned = s.totalBudgets > 0 || s.savingsPlanned > 0;
 
   async function propose() {
-    const n = await proposeBudgets(categories, settings);
-    if (n === 0) setInfo("Pas encore assez d'historique : fixe tes budgets à la main dans Réglages, ou reviens après un mois d'utilisation.");
-    else setInfo(`${n} budgets proposés d'après tes 3 derniers mois. Tu peux les ajuster dans Réglages.`);
+    const n = await proposeShares(categories, settings);
+    if (n === 0) setInfo("Pas encore assez d'historique : fixe tes pourcentages à la main dans Réglages, ou reviens après un mois d'utilisation.");
+    else setInfo(`${n} pourcentages proposés d'après tes derniers mois. Tu peux les ajuster dans Réglages.`);
     await reload();
   }
 
@@ -123,17 +122,6 @@ export default function HomePage() {
             </Link>
           )}
 
-          {planned && (
-            <div className={`alert ${Math.abs(s.toAllocate) < 1 ? 'good' : s.toAllocate < 0 ? 'bad' : ''}`}>
-              {Math.abs(s.toAllocate) < 1
-                ? '✅ Tout ton argent est réparti entre tes enveloppes.'
-                : s.toAllocate > 0
-                  ? `💡 Il reste ${eur(s.toAllocate, 0)} à répartir : ils ne sont dans aucune enveloppe (ni épargne).`
-                  : `⚠️ Tes enveloppes dépassent ce que tu touches de ${eur(-s.toAllocate, 0)}.`}{' '}
-              <Link href="/reglages" style={{ textDecoration: 'underline', color: 'inherit' }}>Ajuster</Link>
-            </div>
-          )}
-
           <div className="grid2">
             <div className="stat">
               <div className="k">Revenus {s.incomeReceived < settings.expected_income ? '(attendus)' : 'reçus'}</div>
@@ -149,7 +137,7 @@ export default function HomePage() {
             </div>
             <div className="stat">
               <div className="k">Déjà dépensé</div>
-              <div className="v">{eur(s.variableSpent, 0)}{s.totalBudgets ? <span className="small muted"> / {eur(s.totalBudgets, 0)}</span> : null}</div>
+              <div className="v">{eur(s.variableSpent, 0)}{s.pool > 0 ? <span className="small muted"> / {eur(s.variableSpent + Math.max(0, s.reste), 0)}</span> : null}</div>
             </div>
           </div>
 
@@ -161,36 +149,43 @@ export default function HomePage() {
 
           {noBudgets && isCurrent && (
             <div className="card">
-              <b>Pas encore de budgets</b>
+              <b>Pas encore de pourcentages d&apos;enveloppes</b>
               <p className="small muted">
-                Je peux te les proposer d&apos;après ce que tu dépenses d&apos;habitude (moyenne des 3 derniers mois), ou tu les fixes toi-même dans Réglages.
+                Je peux te proposer la répartition d&apos;après ce que tu dépenses d&apos;habitude (moyenne des 3 derniers mois), ou tu la fixes toi-même dans Réglages.
               </p>
-              <button className="btn ghost small" onClick={propose}>Proposer mes budgets</button>
+              <button className="btn ghost small" onClick={propose}>Proposer mes pourcentages</button>
             </div>
           )}
           {info && <div className="alert good">{info}</div>}
 
           <h2>Mes enveloppes</h2>
           <div className="card tight">
-            {s.envelopes.map(({ cat, spent, budget }) => {
-              const tone = envelopeTone(spent, budget);
+            {s.envelopes.map((e) => {
+              const { cat, spent, budget, planned, share, state } = e;
+              const tone = envelopeTone(e);
               const pct = budget ? Math.min(100, Math.max(0, (spent / budget) * 100)) : spent > 0 ? 100 : 0;
               return (
                 <Link key={cat.id} href={`/operations?cat=${cat.id}`} className="env">
                   <div className="top">
-                    <span>{cat.emoji} {cat.name}</span>
+                    <span>
+                      {cat.emoji} {cat.name}
+                      {cat.locked ? ' 🔒' : ''}
+                      {share > 0 && <span className="small muted"> · {Math.round(share * 100)} %</span>}
+                    </span>
                     <span>
                       <b>{eur(spent, 0)}</b>
-                      {budget ? <span className="muted"> / {eur(budget, 0)}</span> : null}
+                      {budget !== null ? <span className="muted"> / {eur(budget, 0)}</span> : null}
                     </span>
                   </div>
                   <div className={`bar ${tone}`}><i style={{ width: `${pct}%` }} /></div>
-                  {budget ? (
-                    <div className="sub">
-                      {spent > budget ? `Dépassé de ${eur(spent - budget, 0)}` : `Il reste ${eur(budget - spent, 0)}`}
-                    </div>
+                  {budget === null ? (
+                    <div className="sub">Pas de pourcentage fixé</div>
+                  ) : state === 'frozen' ? (
+                    <div className="sub">Dépassée de {eur(Math.max(0, spent - (planned ?? 0)), 0)} par rapport au prévu ({eur(planned ?? 0, 0)}) : les autres enveloppes ont été ajustées.</div>
+                  ) : state === 'reduced' ? (
+                    <div className="sub">Réduite de {eur((planned ?? 0) - budget, 0)} (une autre enveloppe a dépassé) · il reste {eur(Math.max(0, budget - spent), 0)}</div>
                   ) : (
-                    <div className="sub">Pas de budget fixé</div>
+                    <div className="sub">Il reste {eur(Math.max(0, budget - spent), 0)}</div>
                   )}
                 </Link>
               );

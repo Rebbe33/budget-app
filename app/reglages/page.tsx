@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useBudget } from '@/lib/data';
-import { downloadCSV, fetchAll, fetchTxBetween, normTx, proposeBudgets } from '@/lib/actions';
+import { downloadCSV, fetchAll, fetchTxBetween, normTx, proposeShares } from '@/lib/actions';
 import { getPeriod, recurringDate } from '@/lib/dates';
 import { eur, round2 } from '@/lib/format';
 import { parseNum } from '@/lib/parse';
@@ -17,14 +17,21 @@ function CatRow({ cat, onChanged }: { cat: Category; onChanged: () => void }) {
   const [emoji, setEmoji] = useState(cat.emoji);
   const [name, setName] = useState(cat.name);
   const [budget, setBudget] = useState(cat.monthly_budget === null ? '' : String(cat.monthly_budget).replace('.', ','));
+  const [pct, setPct] = useState(cat.share_pct === null ? '' : String(cat.share_pct).replace('.', ','));
 
   async function save() {
-    const b = budget.trim() === '' ? null : parseNum(budget);
     if (name.trim() === '') return;
-    await supabase
-      .from('budget_categories')
-      .update({ emoji: emoji || '📦', name: name.trim(), monthly_budget: cat.kind === 'variable' || cat.kind === 'epargne' ? b : null })
-      .eq('id', cat.id);
+    const patch: Record<string, unknown> = { emoji: emoji || '📦', name: name.trim() };
+    if (cat.kind === 'epargne') patch.monthly_budget = budget.trim() === '' ? null : parseNum(budget);
+    if (cat.kind === 'variable') {
+      const v = pct.trim() === '' ? null : parseNum(pct);
+      patch.share_pct = v !== null && v > 0 ? v : null;
+    }
+    await supabase.from('budget_categories').update(patch).eq('id', cat.id);
+    onChanged();
+  }
+  async function toggleLock() {
+    await supabase.from('budget_categories').update({ locked: !cat.locked }).eq('id', cat.id);
     onChanged();
   }
   async function remove() {
@@ -37,11 +44,20 @@ function CatRow({ cat, onChanged }: { cat: Category; onChanged: () => void }) {
     <div className="catrow">
       <input value={emoji} onChange={(e) => setEmoji(e.target.value)} onBlur={save} style={{ textAlign: 'center' }} maxLength={4} />
       <input value={name} onChange={(e) => setName(e.target.value)} onBlur={save} />
-      {cat.kind === 'variable' || cat.kind === 'epargne' ? (
-        <input inputMode="decimal" placeholder={cat.kind === 'epargne' ? 'Objectif €' : 'Budget €'} value={budget} onChange={(e) => setBudget(e.target.value)} onBlur={save} />
+      {cat.kind === 'variable' ? (
+        <input inputMode="decimal" placeholder="% du restant" value={pct} onChange={(e) => setPct(e.target.value)} onBlur={save} />
+      ) : cat.kind === 'epargne' ? (
+        <input inputMode="decimal" placeholder="Objectif €" value={budget} onChange={(e) => setBudget(e.target.value)} onBlur={save} />
       ) : (
-        <span className="small muted">{KIND_LABEL[cat.kind]}</span>
+        <span className="small muted" style={{ gridColumn: '3 / 5' }}>{KIND_LABEL[cat.kind]}</span>
       )}
+      {cat.kind === 'variable' ? (
+        <button className="icon-btn" onClick={toggleLock} aria-label={cat.locked ? 'Enveloppe protégée' : 'Protéger cette enveloppe'} style={{ opacity: cat.locked ? 1 : 0.35 }}>
+          {cat.locked ? '🔒' : '🔓'}
+        </button>
+      ) : cat.kind === 'epargne' ? (
+        <span />
+      ) : null}
       <button className="icon-btn" onClick={remove} aria-label="Supprimer">🗑</button>
     </div>
   );
@@ -174,8 +190,9 @@ export default function ReglagesPage() {
     .reduce((s, r) => s - r.amount, 0);
   const planIncome = Math.max(Number(parseNum(income) ?? 0), recIncome);
   const planSavings = categories.filter((c) => c.kind === 'epargne').reduce((s, c) => s + (c.monthly_budget ?? 0), 0);
-  const planBudgets = categories.filter((c) => c.kind === 'variable').reduce((s, c) => s + (c.monthly_budget ?? 0), 0);
-  const planLeft = planIncome - recFixed - planSavings - planBudgets;
+  const planLeft = planIncome - recFixed - planSavings; // restant à répartir entre les enveloppes
+  const sharedCats = categories.filter((c) => c.kind === 'variable' && (c.share_pct ?? 0) > 0);
+  const sumPct = sharedCats.reduce((s, c) => s + (c.share_pct ?? 0), 0);
 
   async function addCategory() {
     const name = newName.trim();
@@ -193,8 +210,8 @@ export default function ReglagesPage() {
   }
 
   async function propose() {
-    const n = await proposeBudgets(categories, settings);
-    setInfo(n === 0 ? "Pas encore assez d'historique pour proposer des budgets." : `${n} budgets mis à jour d'après tes 3 derniers mois.`);
+    const n = await proposeShares(categories, settings);
+    setInfo(n === 0 ? "Pas encore assez d'historique pour proposer des pourcentages." : `${n} pourcentages recalculés d'après tes 3 derniers mois (moyenne).`);
     await reload();
   }
 
@@ -207,7 +224,7 @@ export default function ReglagesPage() {
   }
 
   const groups: { kind: Kind; title: string }[] = [
-    { kind: 'variable', title: 'Enveloppes (dépenses variables) — avec leur budget mensuel' },
+    { kind: 'variable', title: 'Enveloppes — % de ce qu’il reste après charges et épargne (🔒 = protégée : jamais réduite quand une autre dépasse)' },
     { kind: 'fixe', title: 'Charges fixes' },
     { kind: 'epargne', title: "Épargne & transferts (Livret A…) — avec ton objectif d'épargne mensuel" },
     { kind: 'revenu', title: 'Revenus' },
@@ -257,18 +274,27 @@ export default function ReglagesPage() {
           <div className="row between"><span>Ce que je touche</span><b>{eur(planIncome, 0)}</b></div>
           <div className="row between"><span className="muted">− Charges fixes récurrentes</span><span>{eur(recFixed, 0)}</span></div>
           <div className="row between"><span className="muted">− Épargne prévue</span><span>{eur(planSavings, 0)}</span></div>
-          <div className="row between"><span className="muted">− Budgets des enveloppes</span><span>{eur(planBudgets, 0)}</span></div>
           <div className="row between" style={{ borderTop: '1px solid var(--line)', marginTop: 6, paddingTop: 6 }}>
-            <b>À répartir</b>
-            <b style={{ color: Math.abs(planLeft) < 1 ? 'var(--ok)' : planLeft < 0 ? 'var(--over)' : 'var(--warn)' }}>{eur(planLeft, 0)}</b>
+            <b>À répartir entre les enveloppes</b>
+            <b style={{ color: planLeft < 0 ? 'var(--over)' : 'var(--ok)' }}>{eur(planLeft, 0)}</b>
           </div>
         </div>
+        {sharedCats.length > 0 && planLeft > 0 && (
+          <div className="small" style={{ marginTop: 10 }}>
+            {sharedCats.map((c) => (
+              <div key={c.id} className="row between">
+                <span>{c.emoji} {c.name} <span className="muted">· {Math.round(((c.share_pct ?? 0) / sumPct) * 100)} %</span></span>
+                <span>{eur(((c.share_pct ?? 0) / sumPct) * planLeft, 0)}</span>
+              </div>
+            ))}
+          </div>
+        )}
         <p className="small muted" style={{ marginBottom: 0 }}>
-          {Math.abs(planLeft) < 1
-            ? '✅ Tout est réparti.'
-            : planLeft > 0
-              ? 'Cet argent n’est dans aucune enveloppe : augmente un budget ou ton épargne.'
-              : 'Tes enveloppes dépassent ce que tu touches : baisse un budget.'}
+          {planLeft < 0
+            ? 'Tes charges et ton épargne dépassent ce que tu touches : revois-les.'
+            : sharedCats.length === 0
+              ? 'Pas encore de pourcentages : utilise « Proposer mes pourcentages » plus bas.'
+              : 'Aperçu avec ton revenu minimum. Les montants s’ajustent tout seuls quand tu reçois plus ou qu’une enveloppe dépasse.'}
         </p>
       </div>
 
@@ -293,15 +319,20 @@ export default function ReglagesPage() {
 
       <div className="card">
         <div className="row between">
-          <b>Catégories & budgets</b>
-          <button className="btn ghost small" onClick={propose}>Proposer mes budgets</button>
+          <b>Catégories & enveloppes</b>
+          <button className="btn ghost small" onClick={propose}>Proposer mes pourcentages</button>
         </div>
         {groups.map((g) => (
           <div key={g.kind}>
             <p className="small muted" style={{ margin: '14px 0 4px' }}>{g.title}</p>
             {categories.filter((c) => c.kind === g.kind).map((c) => (
-              <CatRow key={`${c.id}-${c.name}-${c.monthly_budget}`} cat={c} onChanged={reload} />
+              <CatRow key={`${c.id}-${c.name}-${c.monthly_budget}-${c.share_pct}-${c.locked}`} cat={c} onChanged={reload} />
             ))}
+            {g.kind === 'variable' && (
+              <p className="small" style={{ margin: '6px 0 0', color: sumPct > 0 && Math.abs(sumPct - 100) < 0.5 ? 'var(--ok)' : 'var(--muted)' }}>
+                Total : {Math.round(sumPct * 10) / 10} %{Math.abs(sumPct - 100) >= 0.5 && sumPct > 0 ? ' (pas besoin que ça fasse 100 : je ramène la répartition à 100 % automatiquement)' : ''}
+              </p>
+            )}
           </div>
         ))}
         <div className="spacer" />

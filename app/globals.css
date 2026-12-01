@@ -164,7 +164,7 @@ label.field > input, label.field > select { margin-top: 4px; color: var(--text);
 .seg button.on { background: var(--card); color: var(--text); font-weight: 600; }
 
 /* Réglages */
-.catrow { display: grid; grid-template-columns: 44px 1fr 90px 36px; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.catrow { display: grid; grid-template-columns: 44px 1fr 84px 34px 34px; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .catrow:last-child { border-bottom: none; }
 .catrow input { padding: 8px; }
 .error-box { color: var(--over); }

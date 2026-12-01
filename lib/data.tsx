@@ -5,6 +5,7 @@ import { supabase } from './supabase';
 import { getPeriod, recurringDate } from './dates';
 import { keywordOf, norm } from './categorize';
 import type { Category, Recurring, Rule, Settings } from './types';
+import { toPercents } from './stats';
 
 interface BudgetCtx {
   userId: string;
@@ -101,6 +102,21 @@ export function BudgetProvider({ userId, children }: { userId: string; children:
         ? { month_start_day: d.settings.month_start_day, expected_income: Number(d.settings.expected_income) }
         : DEFAULT_SETTINGS;
 
+      // La base doit avoir la colonne des pourcentages (mise à jour du SQL)
+      if (d.cats.length && !('share_pct' in d.cats[0])) {
+        throw new Error('Mise à jour de la base nécessaire : relance le fichier supabase/schema.sql dans le SQL Editor de Supabase, puis recharge.');
+      }
+
+      // Première fois : convertit les budgets en euros déjà fixés en pourcentages (pour ne pas repartir de zéro)
+      const vars = d.cats.filter((c) => c.kind === 'variable');
+      if (vars.length && vars.every((c) => !c.share_pct) && vars.some((c) => Number(c.monthly_budget ?? 0) > 0)) {
+        const pcts = toPercents(vars.map((c) => Number(c.monthly_budget ?? 0)));
+        await Promise.all(
+          vars.map((c, i) => supabase.from('budget_categories').update({ share_pct: pcts[i] > 0 ? pcts[i] : null }).eq('id', c.id)),
+        );
+        d = await fetchAll();
+      }
+
       // Génère les charges récurrentes de la période en cours (une seule fois par période)
       const p = getPeriod(0, st.month_start_day);
       const todo = d.rec.filter((r) => r.active && r.generated_for !== p.start);
@@ -118,7 +134,14 @@ export function BudgetProvider({ userId, children }: { userId: string; children:
         d = { ...d, rec: d.rec.map((r) => (todo.some((t) => t.id === r.id) ? { ...r, generated_for: p.start } : r)) };
       }
 
-      setCategories(d.cats.map((c) => ({ ...c, monthly_budget: c.monthly_budget === null ? null : Number(c.monthly_budget) })));
+      setCategories(
+        d.cats.map((c) => ({
+          ...c,
+          monthly_budget: c.monthly_budget === null ? null : Number(c.monthly_budget),
+          share_pct: c.share_pct === null || c.share_pct === undefined ? null : Number(c.share_pct),
+          locked: !!c.locked,
+        })),
+      );
       setRules(d.rules);
       setRecurrings(d.rec.map((r) => ({ ...r, amount: Number(r.amount) })));
       setSettings(st);
