@@ -67,3 +67,11 @@ export function formatDay(s: string): string {
   if (s === addDays(today, 1)) return 'Demain';
   return d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 }
+
+/** Date ISO du `day` du mois, `k` mois après le mois de `ref` (jour ramené à la fin du mois si besoin). */
+export function addMonthsClamped(ref: string, k: number, day?: number): string {
+  const d = parseISO(ref);
+  const base = new Date(d.getFullYear(), d.getMonth() + k, 1);
+  const dim = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate();
+  return toISO(new Date(base.getFullYear(), base.getMonth(), Math.min(day ?? d.getDate(), dim)));
+}

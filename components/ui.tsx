@@ -39,7 +39,7 @@ export function CatChips({
 }) {
   return (
     <div className="chips">
-      {cats.map((c) => (
+      {cats.filter((c) => !c.archived || c.id === value).map((c) => (
         <button
           type="button"
           key={c.id}

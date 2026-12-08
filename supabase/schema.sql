@@ -17,14 +17,19 @@ create table if not exists budget_categories (
   unique (user_id, name)
 );
 
--- Types de catégories : variable (enveloppe), fixe, revenu, epargne (épargne / transferts entre comptes)
+-- Types de catégories : variable (enveloppe), fixe, revenu, epargne (épargne / transferts entre comptes), projet (cagnotte)
 alter table budget_categories drop constraint if exists budget_categories_kind_check;
 alter table budget_categories add constraint budget_categories_kind_check
-  check (kind in ('variable','fixe','revenu','epargne'));
+  check (kind in ('variable','fixe','revenu','epargne','projet'));
 
 -- Enveloppes en pourcentage : part du « restant » (revenus - charges fixes - épargne) + protection
 alter table budget_categories add column if not exists share_pct numeric(5,2);
 alter table budget_categories add column if not exists locked boolean not null default false;
+
+-- Projets (cagnottes) : versement mensuel (monthly_budget), objectif, première période concernée, projet terminé
+alter table budget_categories add column if not exists goal numeric(10,2);
+alter table budget_categories add column if not exists start_date date;
+alter table budget_categories add column if not exists archived boolean not null default false;
 
 -- Règles apprises : un mot-clé du libellé -> une catégorie
 create table if not exists budget_rules (
@@ -66,6 +71,51 @@ create table if not exists budget_transactions (
   unique (recurring_id, date)
 );
 create index if not exists budget_transactions_user_date_idx on budget_transactions (user_id, date);
+-- moment où une opération a été vue dans un PDF importé (sert au calcul du solde après un bilan)
+alter table budget_transactions add column if not exists imported_at timestamptz;
+
+-- Mouvements des cagnottes : versement mensuel (contribution), reste du mois mis de côté (leftover),
+-- ajout / retrait à la main (topup), « reste du mois : je n'en fais rien » (dismissed)
+create table if not exists budget_pot_moves (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  category_id uuid references budget_categories(id) on delete cascade,
+  kind text not null check (kind in ('contribution','leftover','topup','dismissed')),
+  date date not null,
+  amount numeric(10,2) not null default 0,
+  period_start date,
+  label text,
+  created_at timestamptz not null default now(),
+  unique (category_id, kind, period_start)
+);
+
+-- Compte épargne : solde saisi de temps en temps (entre deux saisies, les virements « Épargne » s'ajoutent tout seuls)
+create table if not exists budget_savings_checks (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  date date not null,
+  balance numeric(12,2) not null,
+  created_at timestamptz not null default now()
+);
+
+-- Dépenses à venir : paiement en plusieurs fois (installments) ou mois choisis (months, ex. impôts de janvier à octobre)
+create table if not exists budget_plans (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  label text not null,
+  amount numeric(10,2) not null check (amount > 0),   -- montant d'un prélèvement
+  category_id uuid references budget_categories(id) on delete set null,
+  kind text not null check (kind in ('installments','months')),
+  months int[],                                        -- mois concernés (1 à 12), pour 'months'
+  day_of_month int not null default 1,
+  start_date date not null,
+  end_date date,
+  count int,                                           -- nombre de prélèvements, pour 'installments'
+  generated_until date,                                -- les opérations sont créées jusqu'à cette date (une suppression n'est jamais recréée)
+  created_at timestamptz not null default now()
+);
+alter table budget_transactions add column if not exists plan_id uuid references budget_plans(id) on delete set null;
+create unique index if not exists budget_transactions_plan_date_uq on budget_transactions (plan_id, date);
 
 -- Réglages (une ligne par utilisateur)
 create table if not exists budget_settings (
@@ -90,7 +140,7 @@ create table if not exists budget_checkups (
 do $$
 declare t text;
 begin
-  foreach t in array array['budget_categories','budget_rules','budget_recurrings','budget_transactions','budget_settings','budget_checkups']
+  foreach t in array array['budget_categories','budget_rules','budget_recurrings','budget_transactions','budget_settings','budget_checkups','budget_pot_moves','budget_savings_checks','budget_plans']
   loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists "own rows" on %I', t);

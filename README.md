@@ -21,12 +21,16 @@ En local : copie `.env.example` en `.env.local`, renseigne les 2 valeurs, puis `
 
 ## Mise à jour (si tu avais déjà exécuté le SQL)
 
-Relance `supabase/schema.sql` en entier dans le SQL Editor : il est sans risque et ajoute le type de catégorie « Épargne / transfert ».
+Relance `supabase/schema.sql` en entier dans le SQL Editor : il est sans risque (il ajoute les colonnes et tables manquantes : `imported_at` pour le solde estimé, et les projets / cagnottes).
 
 ## Utilisation
 
 - **Accueil** : saisis une dépense (`12,50 leclerc`) ou un revenu (`+80 petit boulot`). Le « reste à vivre » et les jauges se mettent à jour.
 - **Opérations** : liste du mois, touche une ligne pour la corriger. « Importer un relevé » pour déposer le CSV du CIC.
 - **Bilan** : importe le PDF, puis entre le solde « Opérations enregistrées » de la banque (pas le solde disponible) ; l’appli le compare à son calcul.
+- **Reste à vivre** : revenus − charges fixes − épargne − dépenses, + le **report** du mois précédent (ce qu'il y avait sur ton compte au début du mois, calculé à partir de ton dernier bilan et de tes imports). Il ne change pas les enveloppes.
+- **Projets** : une cagnotte par projet (ex. Déco, 50 €/mois, objectif facultatif). Le versement du mois est retiré du reste à vivre, la cagnotte grossit d'un mois sur l'autre, et un achat rangé dans la catégorie du projet sort de la cagnotte (pas de tes enveloppes). « Passer ce mois-ci » met le versement du mois à 0. Au début du mois, l'Accueil propose de mettre de côté ce qu'il restait le mois précédent.
+- **Compte épargne** (Projets > Compte épargne) : tu saisis le solde réel de ton compte épargne de temps en temps ; entre deux saisies, les virements notés en « Épargne / transfert » s'ajoutent tout seuls. L'appli montre ce qui appartient à chaque cagnotte, l'épargne libre, et ce qu'il **reste à virer** pour couvrir les cagnottes. Seule la part pas encore virée est retirée de « Sur ton compte ».
+- **Dépenses à venir** (Réglages) : un achat en plusieurs fois, ou des mois choisis (impôts de janvier à octobre, syndic chaque trimestre). Les prélèvements sont créés d'avance (12 mois pour les mois choisis), modifiables un par un dans Opérations, et se relient à l'import. Ils sont comptés en charge fixe du mois où ils tombent (ou dans la cagnotte d'un projet). L'Accueil affiche « À venir ».
 - **Enveloppes** : chaque enveloppe a un % du restant (revenus − charges fixes − épargne). Si l'une dépasse, les autres sont recalculées automatiquement ; une enveloppe 🔒 protégée n'est jamais réduite.
 - **Réglages** : revenu de base, jour de début du mois, charges récurrentes, catégories et budgets.

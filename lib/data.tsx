@@ -6,6 +6,8 @@ import { getPeriod, recurringDate } from './dates';
 import { keywordOf, norm } from './categorize';
 import type { Category, Recurring, Rule, Settings } from './types';
 import { toPercents } from './stats';
+import { ensureContributions } from './projects';
+import { ensurePlans, fetchPlans } from './plans';
 
 interface BudgetCtx {
   userId: string;
@@ -134,12 +136,25 @@ export function BudgetProvider({ userId, children }: { userId: string; children:
         d = { ...d, rec: d.rec.map((r) => (todo.some((t) => t.id === r.id) ? { ...r, generated_for: p.start } : r)) };
       }
 
+      // Versements mensuels des projets (un par période, créés une seule fois)
+      await ensureContributions(userId, d.cats, st);
+
+      // Dépenses à venir (plans) : prélèvements créés d'avance ; on ignore si la table n'existe pas encore
+      try {
+        await ensurePlans(userId, await fetchPlans());
+      } catch {
+        /* table budget_plans absente : relancer schema.sql */
+      }
+
       setCategories(
         d.cats.map((c) => ({
           ...c,
           monthly_budget: c.monthly_budget === null ? null : Number(c.monthly_budget),
           share_pct: c.share_pct === null || c.share_pct === undefined ? null : Number(c.share_pct),
           locked: !!c.locked,
+          goal: c.goal === null || c.goal === undefined ? null : Number(c.goal),
+          start_date: c.start_date ?? null,
+          archived: !!c.archived,
         })),
       );
       setRules(d.rules);

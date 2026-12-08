@@ -25,6 +25,7 @@ export interface MonthStats {
   savedTotal: number; // épargne déjà mise de côté ce mois-ci (négatif = retrait d'épargne)
   savingsPlanned: number; // objectif d'épargne mensuel
   savingsReserve: number; // retiré du disponible : le plus grand de « prévu » et « déjà fait »
+  projectReserve: number; // versements du mois dans les cagnottes de projets (retirés du disponible)
   variableSpent: number;
   pool: number; // restant à répartir entre les enveloppes
   totalBudgets: number;
@@ -106,6 +107,8 @@ export function computeMonth(
   settings: Settings,
   period: Period,
   today: string,
+  projectReserve = 0,
+  potTransferCap = 0,
 ): MonthStats {
   const byId = new Map(cats.map((c) => [c.id, c]));
   const spentBy = new Map<string, number>();
@@ -131,6 +134,8 @@ export function computeMonth(
       if (past) incomeReceived += tx.amount;
     } else if (cat.kind === 'epargne') {
       if (past) savedTotal += -tx.amount;
+    } else if (cat.kind === 'projet') {
+      // les achats d'un projet sortent de sa cagnotte : hors enveloppes
     } else if (cat.kind === 'fixe') {
       fixedTotal += -tx.amount;
       if (past) fixedDone += -tx.amount;
@@ -145,9 +150,11 @@ export function computeMonth(
 
   const variableSpent = variableCats.reduce((s, c) => s + spentOf(c), 0) + unclassifiedSpent;
   const savingsPlanned = cats.filter((c) => c.kind === 'epargne').reduce((s, c) => s + (c.monthly_budget ?? 0), 0);
-  const savingsReserve = Math.max(savingsPlanned, savedTotal);
+  // les virements vers le compte épargne servent d'abord à financer les cagnottes de projets (potTransferCap) ;
+  // seul le reste compte comme épargne libre
+  const savingsReserve = Math.max(savingsPlanned, Math.max(0, savedTotal - potTransferCap));
   const incomeBase = Math.max(settings.expected_income, incomeReceived);
-  const available = incomeBase - fixedTotal - savingsReserve;
+  const available = incomeBase - fixedTotal - savingsReserve - projectReserve;
   const reste = available - variableSpent;
 
   // Argent déjà dépensé hors enveloppes (à classer, catégories sans %) : retiré du restant à répartir
@@ -192,6 +199,7 @@ export function computeMonth(
     savedTotal,
     savingsPlanned,
     savingsReserve,
+    projectReserve,
     variableSpent,
     pool,
     totalBudgets,

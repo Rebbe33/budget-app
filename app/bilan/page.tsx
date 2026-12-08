@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useBudget } from '@/lib/data';
-import { fetchAll, normTx } from '@/lib/actions';
+import { fetchAll, fetchBookedSince, normTx } from '@/lib/actions';
 import { parseNum } from '@/lib/parse';
 import { todayISO } from '@/lib/dates';
 import { eur, eurSigned, round2 } from '@/lib/format';
@@ -18,6 +18,7 @@ export default function BilanPage() {
   const [date, setDate] = useState(todayISO());
   const [balance, setBalance] = useState('');
   const [win, setWin] = useState<Tx[]>([]);
+  const [booked, setBooked] = useState<Tx[]>([]);
   const [addGap, setAddGap] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -58,8 +59,11 @@ export default function BilanPage() {
   const loadWindow = useCallback(async () => {
     if (!last) {
       setWin([]);
+      setBooked([]);
       return;
     }
+    // enregistrées par la banque = importées (PDF) après le dernier bilan, même avec une date plus ancienne
+    setBooked(await fetchBookedSince(last, date));
     const rows = await fetchAll<Tx>((from, to) =>
       supabase
         .from('budget_transactions')
@@ -79,16 +83,16 @@ export default function BilanPage() {
   const bank = parseNum(balance);
   const calc = useMemo(() => {
     if (!last) return null;
-    // Seules les opérations déjà ENREGISTRÉES par la banque (présentes dans un PDF importé) comptent :
+    // Seules les opérations déjà ENREGISTRÉES par la banque (présentes dans un PDF importé APRÈS le dernier bilan) comptent :
     // le solde « enregistré » de la banque ne contient pas les opérations en cours.
-    const counted = win.filter((t) => t.import_hash !== null);
+    const counted = [...booked].sort((a, b) => b.date.localeCompare(a.date));
     const notYet = win.filter((t) => t.import_hash === null && t.source !== 'adjustment');
     const movement = counted.reduce((s, t) => s + t.amount, 0);
     const notYetSum = notYet.reduce((s, t) => s + t.amount, 0);
     const computed = last.bank_balance + movement;
     const gap = bank === null ? null : round2(bank - computed);
     return { counted, notYet, movement, notYetSum, computed, gap };
-  }, [last, win, bank]);
+  }, [last, win, booked, bank]);
 
   async function validate() {
     if (bank === null) {
@@ -241,7 +245,7 @@ export default function BilanPage() {
             <>
               <h2>Comptées dans le calcul</h2>
               <p className="small muted" style={{ marginTop: -4 }}>
-                Opérations enregistrées par la banque, c&apos;est-à-dire présentes dans un PDF que tu as importé.
+                Opérations enregistrées par la banque, c&apos;est-à-dire importées depuis un PDF après ton dernier bilan (même si leur date est plus ancienne).
               </p>
               <div className="card tight">{calc.counted.map(row)}</div>
             </>

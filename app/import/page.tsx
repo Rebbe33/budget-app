@@ -156,6 +156,7 @@ export default function ImportPage() {
       });
       const allMatches = [...matches, ...linked];
       const newRows = rows.filter((r) => !links[r.hash]);
+      const importedAt = new Date().toISOString();
       const toInsert = newRows.map((r) => ({
         user_id: userId,
         date: r.date,
@@ -163,6 +164,7 @@ export default function ImportPage() {
         amount: r.amount,
         category_id: r.catId,
         import_hash: r.hash,
+        imported_at: importedAt,
         checked: true,
         source: 'import',
       }));
@@ -178,6 +180,7 @@ export default function ImportPage() {
             .from('budget_transactions')
             .update({
               import_hash: m.row.hash,
+              imported_at: importedAt,
               checked: true,
               date: m.row.date,
               amount: m.row.amount,
@@ -198,7 +201,8 @@ export default function ImportPage() {
       setResult({ added: newRows.length, matched: allMatches.length, unclassified: newRows.filter((r) => !r.catId).length });
       setStep('done');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const m = e instanceof Error ? e.message : String(e);
+      setError(m.includes('imported_at') ? 'Il faut d’abord relancer supabase/schema.sql en entier dans le SQL Editor de Supabase (une colonne a été ajoutée).' : m);
     }
     setBusy(false);
   }

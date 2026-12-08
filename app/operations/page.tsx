@@ -72,7 +72,7 @@ export default function OperationsPage() {
         <Link href="/import" className="btn ghost small">📥 Importer un relevé</Link>
       </div>
 
-      <MonthNav label={period.label} onPrev={() => setOffset(offset - 1)} onNext={() => setOffset(offset + 1)} canNext={offset < 0} />
+      <MonthNav label={period.label} onPrev={() => setOffset(offset - 1)} onNext={() => setOffset(offset + 1)} canNext={offset < 12} />
 
       <input placeholder="Rechercher…" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="chips">

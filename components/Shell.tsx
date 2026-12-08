@@ -8,6 +8,7 @@ import { supabase } from '@/lib/supabase';
 const TABS = [
   { href: '/', label: 'Accueil', ico: '🏠' },
   { href: '/operations', label: 'Opérations', ico: '🧾' },
+  { href: '/projets', label: 'Projets', ico: '🎯' },
   { href: '/bilan', label: 'Bilan', ico: '⚖️' },
   { href: '/reglages', label: 'Réglages', ico: '⚙️' },
 ];

@@ -37,6 +37,34 @@ export async function fetchTxBetween(start: string, end: string): Promise<Tx[]> 
 }
 
 /**
+ * Opérations « enregistrées par la banque » depuis un bilan : celles importées (PDF) APRÈS ce bilan,
+ * quelle que soit leur date (une opération en cours le jour du bilan arrive plus tard avec sa date d'origine).
+ * Les anciennes lignes sans date d'import sont comptées d'après leur date, comme avant.
+ */
+export async function fetchBookedSince(last: { date: string; created_at: string }, until?: string): Promise<Tx[]> {
+  const byImport = await fetchAll<Tx>((from, to) =>
+    supabase
+      .from('budget_transactions')
+      .select('*')
+      .not('import_hash', 'is', null)
+      .gt('imported_at', last.created_at)
+      .order('date', { ascending: false })
+      .range(from, to),
+  );
+  const legacy = await fetchAll<Tx>((from, to) => {
+    let q = supabase
+      .from('budget_transactions')
+      .select('*')
+      .not('import_hash', 'is', null)
+      .is('imported_at', null)
+      .gt('date', last.date);
+    if (until) q = q.lte('date', until);
+    return q.order('date', { ascending: false }).range(from, to);
+  });
+  return [...byImport, ...legacy].map(normTx);
+}
+
+/**
  * Propose les pourcentages des enveloppes : part de chaque catégorie variable dans le total des dépenses variables
  * des 3 dernières périodes complètes (moyenne pondérée). Retourne le nombre d'enveloppes mises à jour (0 = pas d'historique).
  */

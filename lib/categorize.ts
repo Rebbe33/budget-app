@@ -29,7 +29,7 @@ export function keywordOf(label: string): string | null {
 
 /** Une dépense va dans variable / fixe / épargne ; un revenu va dans revenu / épargne (retrait d'épargne). */
 export function kindAllowed(kind: Category['kind'], income: boolean): boolean {
-  return income ? kind === 'revenu' || kind === 'epargne' : kind !== 'revenu';
+  return income ? kind === 'revenu' || kind === 'epargne' || kind === 'projet' : kind !== 'revenu';
 }
 
 /** Dictionnaire de départ, par NOM de catégorie (celles créées par défaut). */

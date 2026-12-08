@@ -10,8 +10,9 @@ import { parseNum } from '@/lib/parse';
 import { kindAllowed } from '@/lib/categorize';
 import type { Category, Kind, Recurring, Tx } from '@/lib/types';
 import { Sheet } from '@/components/ui';
+import PlansCard from '@/components/PlansCard';
 
-const KIND_LABEL: Record<Kind, string> = { variable: 'Dépense variable', fixe: 'Charge fixe', revenu: 'Revenu', epargne: 'Épargne / transfert' };
+const KIND_LABEL: Record<Kind, string> = { variable: 'Dépense variable', fixe: 'Charge fixe', revenu: 'Revenu', epargne: 'Épargne / transfert', projet: 'Projet' };
 
 function CatRow({ cat, onChanged }: { cat: Category; onChanged: () => void }) {
   const [emoji, setEmoji] = useState(cat.emoji);
@@ -190,7 +191,8 @@ export default function ReglagesPage() {
     .reduce((s, r) => s - r.amount, 0);
   const planIncome = Math.max(Number(parseNum(income) ?? 0), recIncome);
   const planSavings = categories.filter((c) => c.kind === 'epargne').reduce((s, c) => s + (c.monthly_budget ?? 0), 0);
-  const planLeft = planIncome - recFixed - planSavings; // restant à répartir entre les enveloppes
+  const planProjects = categories.filter((c) => c.kind === 'projet' && !c.archived).reduce((s, c) => s + (c.monthly_budget ?? 0), 0);
+  const planLeft = planIncome - recFixed - planSavings - planProjects; // restant à répartir entre les enveloppes
   const sharedCats = categories.filter((c) => c.kind === 'variable' && (c.share_pct ?? 0) > 0);
   const sumPct = sharedCats.reduce((s, c) => s + (c.share_pct ?? 0), 0);
 
@@ -274,6 +276,7 @@ export default function ReglagesPage() {
           <div className="row between"><span>Ce que je touche</span><b>{eur(planIncome, 0)}</b></div>
           <div className="row between"><span className="muted">− Charges fixes récurrentes</span><span>{eur(recFixed, 0)}</span></div>
           <div className="row between"><span className="muted">− Épargne prévue</span><span>{eur(planSavings, 0)}</span></div>
+          {planProjects > 0 && <div className="row between"><span className="muted">− Projets (cagnottes)</span><span>{eur(planProjects, 0)}</span></div>}
           <div className="row between" style={{ borderTop: '1px solid var(--line)', marginTop: 6, paddingTop: 6 }}>
             <b>À répartir entre les enveloppes</b>
             <b style={{ color: planLeft < 0 ? 'var(--over)' : 'var(--ok)' }}>{eur(planLeft, 0)}</b>
@@ -316,6 +319,8 @@ export default function ReglagesPage() {
           </button>
         ))}
       </div>
+
+      <PlansCard />
 
       <div className="card">
         <div className="row between">
