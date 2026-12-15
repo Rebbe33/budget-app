@@ -109,6 +109,7 @@ export function computeMonth(
   today: string,
   projectReserve = 0,
   potTransferCap = 0,
+  extraAvailable = 0,
 ): MonthStats {
   const byId = new Map(cats.map((c) => [c.id, c]));
   const spentBy = new Map<string, number>();
@@ -154,7 +155,8 @@ export function computeMonth(
   // seul le reste compte comme épargne libre
   const savingsReserve = Math.max(savingsPlanned, Math.max(0, savedTotal - potTransferCap));
   const incomeBase = Math.max(settings.expected_income, incomeReceived);
-  const available = incomeBase - fixedTotal - savingsReserve - projectReserve;
+  // extraAvailable = argent déjà sur le compte au début du mois (hors épargne et cagnottes) : il alimente aussi les enveloppes
+  const available = incomeBase - fixedTotal - savingsReserve - projectReserve + extraAvailable;
   const reste = available - variableSpent;
 
   // Argent déjà dépensé hors enveloppes (à classer, catégories sans %) : retiré du restant à répartir

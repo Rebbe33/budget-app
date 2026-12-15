@@ -118,9 +118,12 @@ export default function HomePage() {
     () => savingsView(pots, offset === 0 ? savings : null, savedInPeriod(txs, categories, today)),
     [pots, savings, offset, txs, categories, today],
   );
+  // report du compte au départ du mois, moins ce qui est déjà réservé aux projets (cagnottes) : il est réparti
+  // entre les enveloppes avec les revenus du mois, et il fait partie du reste à vivre
+  const extra = offset === 0 && balance ? balance.carry + pots.adjust + sv.fundedStart : 0;
   const s = useMemo(
-    () => computeMonth(txs, categories, settings, period, today, pots.contribTotal, sv.transferCap),
-    [txs, categories, settings, period, today, pots.contribTotal, sv.transferCap],
+    () => computeMonth(txs, categories, settings, period, today, pots.contribTotal, sv.transferCap, extra),
+    [txs, categories, settings, period, today, pots.contribTotal, sv.transferCap, extra],
   );
   const incomeLines = useMemo(
     () =>
@@ -175,8 +178,8 @@ export default function HomePage() {
   // report du mois précédent : seulement sur la période en cours, quand un bilan existe
   const carry = isCurrent && balance ? balance.carry : 0;
   // + report du compte, moins l'argent déjà mis de côté pour les projets (voir lib/projects.ts)
-  const reste = s.reste + (isCurrent && balance ? carry + pots.adjust + sv.fundedStart : 0);
-  const perDay = s.daysLeft > 0 ? Math.max(0, reste) / s.daysLeft : 0;
+  const reste = s.reste; // inclut déjà le report (voir `extra`)
+  const perDay = s.perDay;
 
   let message = '';
   if (!isCurrent) message = offset < 0 ? 'Bilan de la période' : '';

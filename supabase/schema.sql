@@ -98,14 +98,14 @@ create table if not exists budget_savings_checks (
   created_at timestamptz not null default now()
 );
 
--- Dépenses à venir : paiement en plusieurs fois (installments) ou mois choisis (months, ex. impôts de janvier à octobre)
+-- Dépenses à venir : paiement en plusieurs fois (installments), mois choisis (months, ex. impôts de janvier à octobre) ou ponctuelle (once, ex. pneus)
 create table if not exists budget_plans (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   label text not null,
   amount numeric(10,2) not null check (amount > 0),   -- montant d'un prélèvement
   category_id uuid references budget_categories(id) on delete set null,
-  kind text not null check (kind in ('installments','months')),
+  kind text not null,
   months int[],                                        -- mois concernés (1 à 12), pour 'months'
   day_of_month int not null default 1,
   start_date date not null,
@@ -114,8 +114,19 @@ create table if not exists budget_plans (
   generated_until date,                                -- les opérations sont créées jusqu'à cette date (une suppression n'est jamais recréée)
   created_at timestamptz not null default now()
 );
+alter table budget_plans drop constraint if exists budget_plans_kind_check;
+alter table budget_plans add constraint budget_plans_kind_check check (kind in ('installments','months','once'));
 alter table budget_transactions add column if not exists plan_id uuid references budget_plans(id) on delete set null;
 create unique index if not exists budget_transactions_plan_date_uq on budget_transactions (plan_id, date);
+
+-- Check des charges récurrentes : libellés que tu as écartés (ils ne sont plus proposés)
+create table if not exists budget_recurring_ignores (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  key text not null,
+  created_at timestamptz not null default now(),
+  unique (user_id, key)
+);
 
 -- Réglages (une ligne par utilisateur)
 create table if not exists budget_settings (
@@ -140,7 +151,7 @@ create table if not exists budget_checkups (
 do $$
 declare t text;
 begin
-  foreach t in array array['budget_categories','budget_rules','budget_recurrings','budget_transactions','budget_settings','budget_checkups','budget_pot_moves','budget_savings_checks','budget_plans']
+  foreach t in array array['budget_categories','budget_rules','budget_recurrings','budget_transactions','budget_settings','budget_checkups','budget_pot_moves','budget_savings_checks','budget_plans','budget_recurring_ignores']
   loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists "own rows" on %I', t);

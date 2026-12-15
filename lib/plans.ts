@@ -21,6 +21,7 @@ export async function fetchPlanTxs(): Promise<Tx[]> {
 /** Dates des prélèvements d'un plan, entre `from` et `to` (incluses). */
 export function planDates(p: Plan, from: string, to: string): string[] {
   const out: string[] = [];
+  if (p.kind === 'once') return p.start_date >= from && p.start_date <= to ? [p.start_date] : [];
   if (p.kind === 'installments') {
     const n = p.count ?? 0;
     for (let i = 0; i < n; i++) {
@@ -53,7 +54,7 @@ export async function ensurePlans(userId: string, plans: Plan[]): Promise<number
   const horizon = addMonthsClamped(todayISO(), 12);
   for (const p of plans) {
     const from = p.generated_until ? addDays(p.generated_until, 1) : p.start_date;
-    const to = p.kind === 'installments' ? addMonthsClamped(p.start_date, (p.count ?? 1) - 1) : horizon;
+    const to = p.kind === 'once' ? p.start_date : p.kind === 'installments' ? addMonthsClamped(p.start_date, (p.count ?? 1) - 1) : horizon;
     if (from > to) continue;
     const rows = planDates(p, from, to).map((date) => ({
       user_id: userId,
@@ -77,6 +78,7 @@ export async function ensurePlans(userId: string, plans: Plan[]): Promise<number
 
 /** Texte court qui décrit un plan. */
 export function describePlan(p: Plan, upcoming: number): string {
+  if (p.kind === 'once') return `ponctuelle · le ${p.start_date.split('-').reverse().join('/')}`;
   if (p.kind === 'installments') {
     return `${upcoming} prélèvement${upcoming > 1 ? 's' : ''} à venir · le ${parseISO(p.start_date).getDate()} du mois`;
   }

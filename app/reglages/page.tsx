@@ -11,6 +11,7 @@ import { kindAllowed } from '@/lib/categorize';
 import type { Category, Kind, Recurring, Tx } from '@/lib/types';
 import { Sheet } from '@/components/ui';
 import PlansCard from '@/components/PlansCard';
+import RecurringCheck from '@/components/RecurringCheck';
 
 const KIND_LABEL: Record<Kind, string> = { variable: 'Dépense variable', fixe: 'Charge fixe', revenu: 'Revenu', epargne: 'Épargne / transfert', projet: 'Projet' };
 
@@ -154,6 +155,7 @@ export default function ReglagesPage() {
   const [startDay, setStartDay] = useState(String(settings.month_start_day));
   const [income, setIncome] = useState(settings.expected_income ? String(settings.expected_income).replace('.', ',') : '');
   const [editRec, setEditRec] = useState<Recurring | null | undefined>(undefined); // undefined = fermé, null = nouveau
+  const [checking, setChecking] = useState(false);
   const [newName, setNewName] = useState('');
   const [newKind, setNewKind] = useState<Kind>('variable');
   const [info, setInfo] = useState<string | null>(null);
@@ -306,6 +308,8 @@ export default function ReglagesPage() {
           <b>Charges & revenus récurrents</b>
           <button className="btn ghost small" onClick={() => setEditRec(null)}>+ Ajouter</button>
         </div>
+        <div className="spacer" />
+        <button className="btn ghost small" onClick={() => setChecking(true)}>🔍 Vérifier si j&apos;en ai oublié</button>
         <p className="small muted">Loyer, abonnements, assurances… ajoutés automatiquement chaque mois, tu n&apos;as rien à ressaisir.</p>
         {recurrings.length === 0 && <p className="muted small">Aucune pour l&apos;instant.</p>}
         {recurrings.map((r) => (
@@ -361,6 +365,8 @@ export default function ReglagesPage() {
           <button className="btn danger grow" onClick={() => supabase.auth.signOut()}>Me déconnecter</button>
         </div>
       </div>
+
+      {checking && <RecurringCheck onClose={() => setChecking(false)} onChanged={() => { reload(); }} />}
 
       {editRec !== undefined && (
         <RecurringForm

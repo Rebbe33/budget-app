@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useBudget } from '@/lib/data';
-import { addMonthsClamped, parseISO, todayISO } from '@/lib/dates';
+import { addMonthsClamped, getPeriod, parseISO, todayISO } from '@/lib/dates';
 import { eur } from '@/lib/format';
 import { parseNum } from '@/lib/parse';
 import { describePlan, ensurePlans, fetchPlanTxs, fetchPlans, MONTH_NAMES } from '@/lib/plans';
@@ -11,7 +11,7 @@ import type { Category, Plan, Tx } from '@/lib/types';
 import { Sheet } from './ui';
 
 function PlanForm({ plan, onClose, onSaved, onDelete }: { plan: Plan | null; onClose: () => void; onSaved: () => void; onDelete?: () => void }) {
-  const { userId, categories } = useBudget();
+  const { userId, categories, settings } = useBudget();
   const choices: Category[] = [
     ...categories.filter((c) => c.kind === 'fixe'),
     ...categories.filter((c) => c.kind === 'projet' && !c.archived),
@@ -20,7 +20,9 @@ function PlanForm({ plan, onClose, onSaved, onDelete }: { plan: Plan | null; onC
   const [label, setLabel] = useState(plan?.label ?? '');
   const [amount, setAmount] = useState(plan ? String(plan.amount).replace('.', ',') : '');
   const [cat, setCat] = useState<string>(plan?.category_id ?? categories.find((c) => c.kind === 'fixe')?.id ?? '');
-  const [kind, setKind] = useState<'installments' | 'months'>(plan?.kind ?? 'installments');
+  const [kind, setKind] = useState<'installments' | 'months' | 'once'>(plan?.kind ?? 'installments');
+  const [onceDate, setOnceDate] = useState(plan?.kind === 'once' ? plan.start_date : addMonthsClamped(todayISO(), 1));
+  const [smooth, setSmooth] = useState(false);
   const [count, setCount] = useState('3');
   const [firstDate, setFirstDate] = useState(addMonthsClamped(todayISO(), 1));
   const [months, setMonths] = useState<number[]>([]);
@@ -33,10 +35,18 @@ function PlanForm({ plan, onClose, onSaved, onDelete }: { plan: Plan | null; onC
   const n = parseNum(amount);
   const nCount = Number(count);
 
+  // dépense ponctuelle : mois à couvrir (du mois en cours jusqu'au mois prévu) si on la met de côté petit à petit
+  const now = new Date();
+  const target = onceDate ? parseISO(onceDate) : now;
+  const monthsToTarget = Math.max(1, (target.getFullYear() - now.getFullYear()) * 12 + target.getMonth() - now.getMonth() + 1);
+  const monthlyAside = n && n > 0 ? Math.ceil(n / monthsToTarget) : 0;
+  const canSmooth = kind === 'once' && monthsToTarget >= 2 && !(categories.find((c) => c.id === cat)?.kind === 'projet');
+
   // aperçu : combien de prélèvements, pour quel total
   let preview = '';
   if (n && n > 0) {
     if (kind === 'installments' && nCount >= 1) preview = `${nCount} prélèvement${nCount > 1 ? 's' : ''} de ${eur(n)} = ${eur(n * nCount)} au total`;
+    if (kind === 'once' && onceDate) preview = smooth && canSmooth ? `${eur(n)} le ${onceDate.split('-').reverse().join('/')} · je mets de côté ≈ ${eur(monthlyAside, 0)} par mois pendant ${monthsToTarget} mois` : `${eur(n)} prévus le ${onceDate.split('-').reverse().join('/')}`;
     if (kind === 'months' && months.length > 0) preview = `${months.length} prélèvement${months.length > 1 ? 's' : ''} par an = ${eur(n * months.length)} sur l'année`;
   }
 
@@ -47,7 +57,10 @@ function PlanForm({ plan, onClose, onSaved, onDelete }: { plan: Plan | null; onC
     setError(null);
 
     if (plan) {
-      const { error: err } = await supabase.from('budget_plans').update({ label: label.trim(), amount: n, category_id: cat || null }).eq('id', plan.id);
+      const { error: err } = await supabase
+        .from('budget_plans')
+        .update({ label: label.trim(), amount: n, category_id: cat || null, ...(plan.kind === 'once' && onceDate ? { start_date: onceDate, day_of_month: parseISO(onceDate).getDate(), generated_until: onceDate } : {}) })
+        .eq('id', plan.id);
       if (err) {
         setBusy(false);
         return setError(err.message);
@@ -55,17 +68,45 @@ function PlanForm({ plan, onClose, onSaved, onDelete }: { plan: Plan | null; onC
       // les prélèvements à venir, pas encore vus sur le relevé, suivent
       await supabase
         .from('budget_transactions')
-        .update({ label: label.trim(), amount: -n, category_id: cat || null })
+        .update({ label: label.trim(), amount: -n, category_id: cat || null, ...(plan.kind === 'once' && onceDate ? { date: onceDate } : {}) })
         .eq('plan_id', plan.id)
-        .is('import_hash', null)
-        .gte('date', todayISO());
+        .is('import_hash', null);
       setBusy(false);
       onSaved();
       return onClose();
     }
 
     let row: Record<string, unknown>;
-    if (kind === 'installments') {
+    let planCat: string | null = cat || null;
+    if (kind === 'once') {
+      if (!onceDate) {
+        setBusy(false);
+        return setError('Choisis la date prévue.');
+      }
+      if (smooth && canSmooth) {
+        // le projet sert de cagnotte : versement mensuel automatique jusqu'à la date, et l'achat sort de la cagnotte
+        const { data: proj, error: perr } = await supabase
+          .from('budget_categories')
+          .insert({
+            user_id: userId,
+            name: label.trim(),
+            emoji: '🎯',
+            kind: 'projet',
+            monthly_budget: monthlyAside,
+            goal: n,
+            start_date: getPeriod(0, settings.month_start_day).start,
+            sort: categories.length,
+          })
+          .select('id')
+          .single();
+        if (perr || !proj) {
+          setBusy(false);
+          return setError(perr?.message.includes('duplicate') ? 'Un projet porte déjà ce nom : change le nom de la dépense.' : perr?.message ?? 'Erreur');
+        }
+        planCat = proj.id as string;
+      }
+      row = { kind, count: 1, start_date: onceDate, day_of_month: parseISO(onceDate).getDate() };
+    } else if (kind === 'installments') {
       if (!Number.isInteger(nCount) || nCount < 1 || nCount > 60) {
         setBusy(false);
         return setError('Nombre de prélèvements invalide.');
@@ -89,7 +130,7 @@ function PlanForm({ plan, onClose, onSaved, onDelete }: { plan: Plan | null; onC
     }
     const { data, error: err } = await supabase
       .from('budget_plans')
-      .insert({ user_id: userId, label: label.trim(), amount: n, category_id: cat || null, ...row })
+      .insert({ user_id: userId, label: label.trim(), amount: n, category_id: planCat, ...row })
       .select('*')
       .single();
     if (err || !data) {
@@ -125,14 +166,38 @@ function PlanForm({ plan, onClose, onSaved, onDelete }: { plan: Plan | null; onC
         Une charge fixe est retirée de ton mois avant tes enveloppes. Avec un projet, chaque prélèvement sort de sa cagnotte.
       </p>
 
+      {plan?.kind === 'once' && (
+        <label className="field">Date prévue
+          <input type="date" value={onceDate} onChange={(e) => setOnceDate(e.target.value)} />
+        </label>
+      )}
+
       {!plan && (
         <>
           <div className="seg">
             <button className={kind === 'installments' ? 'on' : ''} onClick={() => setKind('installments')}>En plusieurs fois</button>
             <button className={kind === 'months' ? 'on' : ''} onClick={() => setKind('months')}>Mois choisis</button>
+            <button className={kind === 'once' ? 'on' : ''} onClick={() => setKind('once')}>Ponctuelle</button>
           </div>
 
-          {kind === 'installments' ? (
+          {kind === 'once' ? (
+            <>
+              <label className="field">Date prévue
+                <input type="date" value={onceDate} onChange={(e) => setOnceDate(e.target.value)} />
+              </label>
+              {canSmooth && (
+                <label className="row small" style={{ margin: '4px 0 10px' }}>
+                  <input type="checkbox" checked={smooth} onChange={(e) => setSmooth(e.target.checked)} />
+                  Le mettre de côté petit à petit d&apos;ici là (crée un projet « {label.trim() || 'cette dépense'} »)
+                </label>
+              )}
+              {smooth && canSmooth && (
+                <p className="small muted" style={{ marginTop: -4 }}>
+                  Le versement mensuel part dès ce mois-ci, et l&apos;achat sortira de la cagnotte à la date prévue. Après l&apos;achat, marque le projet comme terminé (Projets).
+                </p>
+              )}
+            </>
+          ) : kind === 'installments' ? (
             <>
               <label className="field">Prélèvements encore à venir
                 <input inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value)} />

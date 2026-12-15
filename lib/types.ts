@@ -91,7 +91,7 @@ export interface Plan {
   label: string;
   amount: number;
   category_id: string | null;
-  kind: 'installments' | 'months';
+  kind: 'installments' | 'months' | 'once';
   months: number[] | null;
   day_of_month: number;
   start_date: string;
