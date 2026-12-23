@@ -33,6 +33,7 @@ export default function HomePage() {
   const [loaded, setLoaded] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
   const [showIncome, setShowIncome] = useState(false);
+  const [showCalc, setShowCalc] = useState(false);
   const [moves, setMoves] = useState<PotMove[]>([]);
   const [ptxs, setPtxs] = useState<Tx[]>([]);
   const [leftover, setLeftover] = useState<Leftover | null>(null);
@@ -216,6 +217,9 @@ export default function HomePage() {
                 dont {eurSigned(carry)} reportés du mois précédent (ce qu&apos;il y avait sur ton compte au départ)
               </div>
             )}
+            <div className="sub" style={{ marginTop: 6 }}>
+              <button className="btn ghost small" onClick={() => setShowCalc(true)}>🧮 Voir le calcul</button>
+            </div>
             {isCurrent && balance && (
               <div className="sub" style={{ marginTop: 6 }}>
                 Sur ton compte : <b>{eur(balance.available - balance.unpaidFixed - sv.toTransfer, 0)}</b>
@@ -283,6 +287,57 @@ export default function HomePage() {
               )}
             </Link>
           )}
+
+          {showCalc && (() => {
+            const adj = extra - carry;
+            const onAccount = balance ? balance.available - balance.unpaidFixed - sv.toTransfer : null;
+            const gap = onAccount !== null ? onAccount - reste : 0;
+            const notSaved = Math.max(0, s.savingsReserve - Math.max(0, s.savedTotal));
+            const notProj = Math.max(0, s.projectReserve);
+            const other = gap - notSaved - notProj;
+            const L = ({ k, v, sign, bold }: { k: string; v: number; sign?: boolean; bold?: boolean }) => (
+              <div className="row between" style={{ padding: '4px 0', fontWeight: bold ? 700 : 400 }}>
+                <span>{k}</span>
+                <span>{sign ? eurSigned(v) : eur(v, 2)}</span>
+              </div>
+            );
+            return (
+              <Sheet title="Comment est calculé ton reste à vivre" onClose={() => setShowCalc(false)}>
+                <L k="Revenus du mois" v={s.incomeBase} sign />
+                {isCurrent && Math.abs(carry) >= 0.005 && <L k="Report : ce qu'il y avait sur le compte au départ" v={carry} sign />}
+                {isCurrent && Math.abs(adj) >= 0.005 && <L k="Ajustement projets / compte épargne" v={adj} sign />}
+                <L k="Charges fixes" v={-s.fixedTotal} sign />
+                <L k={s.savedTotal > s.savingsPlanned ? 'Épargne mise de côté' : 'Épargne prévue'} v={-s.savingsReserve} sign />
+                <L k="Versement du mois dans tes projets" v={-s.projectReserve} sign />
+                <L k="Déjà dépensé (enveloppes + à classer)" v={-s.variableSpent} sign />
+                <hr />
+                <L k="= Reste à vivre" v={reste} sign bold />
+                {isCurrent && onAccount !== null && (
+                  <>
+                    <div className="spacer" />
+                    <b>Et sur ton compte, en vrai</b>
+                    <L k="Solde disponible estimé" v={balance!.available} />
+                    {balance!.unpaidFixed > 0 && <L k="Charges fixes pas encore passées" v={-balance!.unpaidFixed} sign />}
+                    {sv.toTransfer > 0 && <L k="À virer vers ton épargne (projets)" v={-sv.toTransfer} sign />}
+                    <hr />
+                    <L k="= Sur ton compte" v={onAccount} bold />
+                    <div className="spacer" />
+                    <b>Pourquoi {Math.abs(gap) < 1 ? "il n'y a pas d'écart" : `les deux diffèrent de ${eur(Math.abs(gap), 0)}`}</b>
+                    {Math.abs(gap) >= 1 && (
+                      <>
+                        <p className="small muted">
+                          Le reste à vivre retire dès maintenant ce que tu as prévu de mettre de côté. Le compte, lui, ne baisse qu&apos;au moment du virement.
+                        </p>
+                        {notSaved >= 0.5 && <L k="Épargne prévue pas encore virée" v={notSaved} />}
+                        {notProj >= 0.5 && <L k="Versement projets du mois" v={notProj} />}
+                        {Math.abs(other) >= 0.5 && <L k="Autres (argent déjà en projet / sur le livret)" v={other} sign />}
+                      </>
+                    )}
+                  </>
+                )}
+              </Sheet>
+            );
+          })()}
 
           <div className="grid2">
             <div className="stat" role="button" onClick={() => setShowIncome(true)} style={{ cursor: 'pointer' }}>
