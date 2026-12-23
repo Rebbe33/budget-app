@@ -72,7 +72,7 @@ export interface Period {
 export interface PotMove {
   id: string;
   category_id: string | null;
-  kind: 'contribution' | 'leftover' | 'topup' | 'dismissed';
+  kind: 'contribution' | 'leftover' | 'topup' | 'dismissed' | 'fromsavings';
   date: string;
   amount: number;
   period_start: string | null;

@@ -89,6 +89,10 @@ create table if not exists budget_pot_moves (
   unique (category_id, kind, period_start)
 );
 
+-- 'fromsavings' = argent mis dans une cagnotte en le prenant sur l'épargne libre déjà sur le livret (ne touche pas au reste à vivre)
+alter table budget_pot_moves drop constraint if exists budget_pot_moves_kind_check;
+alter table budget_pot_moves add constraint budget_pot_moves_kind_check check (kind in ('contribution','leftover','topup','dismissed','fromsavings'));
+
 -- Compte épargne : solde saisi de temps en temps (entre deux saisies, les virements « Épargne » s'ajoutent tout seuls)
 create table if not exists budget_savings_checks (
   id uuid primary key default gen_random_uuid(),

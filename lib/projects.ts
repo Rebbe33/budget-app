@@ -60,6 +60,7 @@ export interface ProjectStat {
   monthsLeft: number | null; // mois de versement restants pour atteindre l'objectif
   start: number; // solde de la cagnotte au début de la période
   added: number; // argent ajouté / retiré / reste du mois mis de côté pendant la période
+  fromSavings: number; // argent mis dans la cagnotte depuis l'épargne libre pendant la période
 }
 
 export interface ProjectsSummary {
@@ -68,6 +69,7 @@ export interface ProjectsSummary {
   spentTotal: number; // achats de projets sur la période
   heldTotal: number; // total mis de côté dans les cagnottes
   startPosTotal: number; // total des cagnottes au début de la période (positives seulement)
+  fromSavingsTotal: number; // pris sur l'épargne libre pendant la période (ne réduit pas le reste à vivre)
   addedTotal: number; // ajouts / reste du mois mis de côté pendant la période
   /** Correction du reste à vivre quand on y ajoute le report du compte : versements − achats − argent déjà mis de côté. */
   adjust: number;
@@ -97,15 +99,18 @@ export function summarizeProjects(cats: Category[], moves: PotMove[], ptxsAll: T
         sum(mv.filter((m) => (m.kind === 'contribution' ? (m.period_start ?? m.date) < period.start : m.date < period.start)).map((m) => m.amount)) -
           sum(tx.filter((t) => t.date < period.start).map((t) => -t.amount)),
       );
-      const added = sum(mv.filter((m) => m.kind !== 'contribution' && m.date >= period.start && m.date <= period.end).map((m) => m.amount));
-      return { cat, balance, held: Math.max(0, balance), contrib, skipped, spentPeriod, monthsLeft, start, added };
+      const added = sum(mv.filter((m) => m.kind !== 'contribution' && m.kind !== 'fromsavings' && m.date >= period.start && m.date <= period.end).map((m) => m.amount));
+      // argent pris sur l'épargne libre pendant la période : il est dans la cagnotte mais n'a pas quitté le compte courant
+      const fromSavings = sum(mv.filter((m) => m.kind === 'fromsavings' && m.date >= period.start && m.date <= period.end).map((m) => m.amount));
+      return { cat, balance, held: Math.max(0, balance), contrib, skipped, spentPeriod, monthsLeft, start, added, fromSavings };
     });
   const contribTotal = sum(list.map((p) => p.contrib));
   const spentTotal = sum(list.map((p) => p.spentPeriod));
   const heldTotal = sum(list.map((p) => p.held));
   const startPosTotal = sum(list.map((p) => Math.max(0, p.start)));
   const addedTotal = sum(list.map((p) => p.added));
-  return { list, contribTotal, spentTotal, heldTotal, startPosTotal, addedTotal, adjust: contribTotal - spentTotal - heldTotal };
+  const fromSavingsTotal = sum(list.map((p) => p.fromSavings));
+  return { list, contribTotal, spentTotal, heldTotal, startPosTotal, addedTotal, fromSavingsTotal, adjust: contribTotal - spentTotal - heldTotal + fromSavingsTotal };
 }
 
 export interface Leftover {

@@ -113,17 +113,17 @@ function TopupForm({ cat, onClose, onSaved }: { cat: Category; onClose: () => vo
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function go(sign: 1 | -1) {
+  async function go(sign: 1 | -1, fromSavings = false) {
     const n = parseNum(amount);
     if (n === null || n <= 0) return setError('Entre un montant.');
     setBusy(true);
     const { error: err } = await supabase.from('budget_pot_moves').insert({
       user_id: userId,
       category_id: cat.id,
-      kind: 'topup',
+      kind: fromSavings ? 'fromsavings' : 'topup',
       date: todayISO(),
       amount: sign * n,
-      label: sign > 0 ? 'Ajout' : 'Retrait',
+      label: fromSavings ? "Pris sur l'épargne libre" : sign > 0 ? 'Ajout' : 'Retrait',
     });
     setBusy(false);
     if (err) return setError(err.message);
@@ -144,6 +144,11 @@ function TopupForm({ cat, onClose, onSaved }: { cat: Category; onClose: () => vo
         <button className="btn block" onClick={() => go(1)} disabled={busy}>＋ Mettre de côté</button>
         <button className="btn ghost block" onClick={() => go(-1)} disabled={busy}>− Reprendre</button>
       </div>
+      <div className="spacer" />
+      <button className="btn ghost block" onClick={() => go(1, true)} disabled={busy}>🐷 Prendre sur mon épargne libre</button>
+      <p className="small muted">
+        Pour l&apos;argent qui est déjà sur ton livret : la cagnotte augmente, mais ton reste à vivre ne bouge pas et rien n&apos;est à virer.
+      </p>
     </Sheet>
   );
 }
