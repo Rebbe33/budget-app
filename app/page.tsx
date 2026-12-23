@@ -281,7 +281,7 @@ export default function HomePage() {
                   <span className="small muted right">
                     enregistré par la banque : {eur(balance.booked)}
                     <br />
-                    {balance.pendingCount > 0 ? `− ${balance.pendingCount} saisies en cours (${eur(-balance.pendingSum)})` : `d'après ton bilan du ${balance.since.split('-').reverse().join('/')}`}
+                    {balance.pendingCount > 0 ? `${balance.pendingSum >= 0 ? '+' : '−'} ${balance.pendingCount} saisie${balance.pendingCount > 1 ? 's' : ''} en cours (${eur(Math.abs(balance.pendingSum))})` : `d'après ton bilan du ${balance.since.split('-').reverse().join('/')}`}
                   </span>
                 </>
               )}
@@ -307,7 +307,7 @@ export default function HomePage() {
                 {isCurrent && Math.abs(carry) >= 0.005 && <L k="Report : ce qu'il y avait sur le compte au départ" v={carry} sign />}
                 {isCurrent && Math.abs(adj) >= 0.005 && <L k="Ajustement projets / compte épargne" v={adj} sign />}
                 <L k="Charges fixes" v={-s.fixedTotal} sign />
-                <L k={s.savedTotal > s.savingsPlanned ? 'Épargne mise de côté' : 'Épargne prévue'} v={-s.savingsReserve} sign />
+                <L k={s.savedTotal < 0 ? 'Argent repris sur ton épargne' : s.savedTotal > s.savingsPlanned ? 'Épargne mise de côté' : 'Épargne prévue'} v={-s.savingsReserve} sign />
                 <L k="Versement du mois dans tes projets" v={-s.projectReserve} sign />
                 <L k="Déjà dépensé (enveloppes + à classer)" v={-s.variableSpent} sign />
                 <hr />
@@ -349,8 +349,8 @@ export default function HomePage() {
               <div className="v">{eur(s.fixedTotal, 0)}</div>
             </div>
             <div className="stat">
-              <div className="k">Épargne {s.savedTotal > s.savingsPlanned ? 'mise de côté' : 'prévue'}</div>
-              <div className="v">{eur(s.savingsReserve, 0)}</div>
+              <div className="k">Épargne {s.savedTotal < 0 ? 'reprise' : s.savedTotal > s.savingsPlanned ? 'mise de côté' : 'prévue'}</div>
+              <div className="v">{eur(Math.abs(s.savingsReserve), 0)}</div>
             </div>
             <div className="stat">
               <div className="k">Déjà dépensé</div>

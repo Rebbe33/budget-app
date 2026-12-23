@@ -153,7 +153,8 @@ export function computeMonth(
   const savingsPlanned = cats.filter((c) => c.kind === 'epargne').reduce((s, c) => s + (c.monthly_budget ?? 0), 0);
   // les virements vers le compte épargne servent d'abord à financer les cagnottes de projets (potTransferCap) ;
   // seul le reste compte comme épargne libre
-  const savingsReserve = Math.max(savingsPlanned, Math.max(0, savedTotal - potTransferCap));
+  // si tu as plus retiré de ton épargne que virée ce mois-ci (savedTotal < 0), cet argent s'ajoute à ce que tu peux dépenser (réserve négative)
+  const savingsReserve = savedTotal < 0 ? savedTotal : Math.max(savingsPlanned, Math.max(0, savedTotal - potTransferCap));
   const incomeBase = Math.max(settings.expected_income, incomeReceived);
   // extraAvailable = argent déjà sur le compte au début du mois (hors épargne et cagnottes) : il alimente aussi les enveloppes
   const available = incomeBase - fixedTotal - savingsReserve - projectReserve + extraAvailable;
